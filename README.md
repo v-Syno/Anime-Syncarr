@@ -23,13 +23,13 @@ The first release targets **Jellyfin Server 12.4** and .NET 10. Older Jellyfin r
 <details>
 <summary>Manual installation</summary>
 
-Download the plugin ZIP and SHA256SUMS from the [release page](https://github.com/v-Syno/Anime-Syncarr/releases). Verify the ZIP using `Get-FileHash` on Windows or `sha256sum` on Linux. Stop Jellyfin and extract the DLL directly into a new directory named `Anime Syncarr_0.1.1.0` under Jellyfin's plugins folder. Restart Jellyfin. Avoid keeping a second copy of the DLL in a different plugin folder.
+Download the plugin ZIP and SHA256SUMS from the [release page](https://github.com/v-Syno/Anime-Syncarr/releases). Verify the ZIP using `Get-FileHash` on Windows or `sha256sum` on Linux. Stop Jellyfin and extract the DLL directly into a new directory named `Anime Syncarr_0.1.2.0` under Jellyfin's plugins folder. Restart Jellyfin. Avoid keeping a second copy of the DLL in a different plugin folder.
 
 </details>
 
 ## First sync
 
-**Live sync starts off.** You can test local tracking before giving the plugin access to a list.
+**Live sync starts off.** Save the tracking user before authorizing either service. From version 0.1.2.0 the switch stays disabled until an account is linked. A first save always stores your user and threshold with remote writes paused. You can test local tracking before giving the plugin access to a list.
 
 1. Select your Jellyfin user. Start with **85%** and choose **Save tracking**. Lower the threshold if the next-episode prompt appears earlier.
 2. Connect one or both services using the instructions below. Linking or disconnecting either account pauses live writes to both services.
@@ -125,6 +125,9 @@ After every episode in a mapping is watched, select **Whole title** to submit or
 
 | Symptom | Check |
 | --- | --- |
+| Save tracking and Connect MAL both fail on 0.1.1.0 | Leave Live sync off, select the Jellyfin user, then save. Authorize MAL again with a fresh code. Update to 0.1.2.0 or later to see specific errors. |
+| Save tracking reports a write error | Check available space and the Jellyfin service account's write permissions on its AnimeSyncarr data and keys folders. |
+| MAL rejects an authorization code | Start a new authorization in the same tab. A code can only be exchanged once. |
 | Missing from the catalog | Check the server version, the raw manifest URL and outbound access to GitHub release assets. |
 | Library search is empty | Save the correct user, check library access and confirm Jellyfin recognizes the files as numbered episodes in a series. |
 | Skipped credits still leave a gap | Check the last position reported by the client. Lower the threshold or manually tick the episode. A client that reports neither progress nor a watched event cannot trigger sync. |

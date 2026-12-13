@@ -31,10 +31,10 @@
 <form id="as-settings" class="as-row">
 <label>Jellyfin user<select id="as-user" required></select></label>
 <label>Watched at (%)<input id="as-threshold" type="number" min="1" max="100" required></label>
-<label class="as-check"><input id="as-live" type="checkbox">Live sync</label>
+<label class="as-check"><input id="as-live" type="checkbox" disabled>Live sync</label>
 <button>Save tracking</button>
 </form>
-<small>Save a user first. Turning on live sync sends queued progress and title ratings to connected accounts.</small>
+<small id="as-hint">Select a Jellyfin user and save tracking first. Live sync unlocks after linking an account.</small>
 </section>
 <section>
 <h2>Accounts</h2>
@@ -89,15 +89,57 @@
 const page=document.querySelector('#animeSyncarr'), el=id=>page.querySelector('#as-'+id);
 const say=text=>page.querySelector('output').textContent=text;
 const bind=(id,fn,event='submit')=>el(id).addEventListener(event,e=>{e.preventDefault();run(fn)});
+const hints={
+    user:'Select your Jellyfin user and click Save tracking before authorizing a service.',
+    threshold:'Enter a watched percentage from 1 to 100.',
+    boundUser:'Disconnect your accounts and remove existing mappings before changing users.',
+    changedUser:'The tracking user changed. Refresh and authorize again.',
+    duplicateMap:'Check for overlapping episodes or duplicate service IDs. The limit is 1,000 mappings.',
+    storage:'Cannot read the saved profile. Check Jellyfin’s data directory and restore the profile and keys together.',
+    write:'Could not save. Check free space and Jellyfin’s write access to the AnimeSyncarr data and keys folders.',
+    malClient:'MAL rejected the client. Check the ID and that the app is a public client of type Other.',
+    malGrant:'MAL rejected the authorization code. Start a fresh authorization and paste the new address only once.',
+    malRejected:'MAL rejected the exchange. Check the registered redirect URI and app type, then authorize again.',
+    malInput:'Check the 32-character client ID and start a fresh MAL authorization.',
+    malProfile:'MAL issued a token but the account lookup failed. Check access to api.myanimelist.net, then authorize again.',
+    aniInput:'Paste the complete AniList token or returned address.',
+    aniRejected:'AniList did not accept the token. Authorize again and copy the complete token.',
+    limited:'Provider rate limit reached. Wait a few minutes and try again.',
+    providerDown:'The service is temporarily unavailable. Try again later.',
+    providerReply:'The service returned an unexpected response. Check connectivity from the Jellyfin server.',
+    unreachable:'The Jellyfin server could not reach the service. Check outbound HTTPS and DNS.',
+    timeout:'The provider request timed out. Check connectivity from your Jellyfin server.'
+};
 const run=async fn=>{
-    try{await fn()}catch(e){say(e instanceof Error && e.name==='InputError'?e.message:'Request failed. Check administrator access, account details and mapping values.')}
+    try{await fn()}catch(e){say(e instanceof Error && e.name==='InputError'?e.message:'The dashboard could not process the result. Refresh Jellyfin Web and try again.')}
 };
 function check(ok,message){if(!ok){const e=new Error(message);e.name='InputError';throw e}}
-function api(path='',body){
+async function api(path='',body){
     const options={url:ApiClient.getUrl('AnimeSyncarr'+path),type:body?'POST':'GET'};
     if(body){options.data=JSON.stringify(body);options.contentType='application/json'}
     else options.dataType='json';
-    return ApiClient.ajax(options);
+    try {return await ApiClient.ajax(options)}
+    catch(response){
+        const status=Number(response?.status)||0;
+        let reason;
+        try{
+            const payload=await response.json();
+            reason=payload?.AnimeSyncarrError??payload?.animeSyncarrError;
+        }catch{}
+        const label=({'/Settings':'Save tracking','/Connect/mal':'Connect MAL','/Connect/ani':'Connect AniList','/Map':'Add mapping','/Rate':'Save rating','':'Load tracking'})[path]||'Anime Syncarr';
+        const fallback={
+            400:'Jellyfin rejected the form. Check the fields and refresh the page.',
+            401:'Your Jellyfin session expired. Sign in again.',
+            403:'Access denied. Check the Jellyfin administrator session and reverse proxy rules.',
+            404:'Plugin endpoint missing. Restart Jellyfin after updating the plugin.',
+            413:'The submitted data is too large. Check the pasted field.',
+            415:'The server rejected the request format. Refresh Jellyfin Web.',
+            503:'Jellyfin is unavailable. Check the server and try again.'
+        };
+        const detail=typeof reason==='string'&&Object.hasOwn(hints,reason)?hints[reason]:
+            fallback[status]||(status?'Check the Jellyfin server log for this request.':'Could not reach Jellyfin. Check your connection and server address.');
+        check(false,label+(status?' (HTTP '+status+')':'')+' — '+detail);
+    }
 }
 function normalize(v){
     if(Array.isArray(v))return v.map(normalize);
@@ -140,26 +182,43 @@ function draw(t){
     },'secondary'));
     card.append(row);return card;
 }
+let savedUser='';
+function requireProfile(){
+    check(savedUser && savedUser===el('user').value,hints.user);
+}
 async function load(){
     const s=normalize(await api());
     check(!s.unavailable,'Storage unavailable. Restore the Anime Syncarr profile and keys, then restart Jellyfin.');
     el('mode').textContent=s.live?'Live sync enabled':'Local tracking only · remote writes paused';
     el('user').replaceChildren(new Option('Select user',''),...s.users.map(u=>new Option(u.name,u.id)));
-    el('user').value=s.user||'';el('threshold').value=s.threshold;el('live').checked=s.live;
+    savedUser=s.users.some(u=>u.id===s.user)?s.user:'';
+    el('user').value=savedUser;el('threshold').value=s.threshold;
+    el('live').disabled=!s.mal && !s.ani;
+    el('live').checked=!el('live').disabled && s.live;
+    el('hint').textContent=!savedUser?hints.user:el('live').disabled?
+        'Tracking saved locally. Connect an account below to unlock live sync.':
+        'Turning on live sync sends queued progress and title ratings to connected accounts.';
     el('ani-label').textContent='AniList · '+(s.ani||'Disconnected');
     el('mal-label').textContent='MyAnimeList · '+(s.mal||'Disconnected');
     el('list').replaceChildren(...s.titles.map(draw));
     if(!s.titles.length)el('list').append(node('p','Find a season above to start tracking.'));
 }
 async function save(path,body,msg){await api(path,body);await load();say(msg)}
-bind('settings',()=>save('/Settings',{User:el('user').value,Threshold:+el('threshold').value,Live:el('live').checked},'Tracking saved.'));
+bind('settings',async()=>{
+    const live=!el('live').disabled&&el('live').checked;
+    await api('/Settings',{User:el('user').value,Threshold:+el('threshold').value,Live:live});
+    await load();
+    say(el('live').disabled?'Tracking saved. You can now authorize MAL or AniList.':'Tracking saved.');
+});
 bind('refresh',async()=>{await load();say('Updated.')},'click');
 bind('find',async()=>{
+    requireProfile();
     const rows=normalize(await api('/Search?q='+encodeURIComponent(el('query').value)));
     el('map').reset();el('season').replaceChildren(...rows.map(s=>new Option(s.name,s.id)));
     el('map').hidden=!rows.length;say(rows.length?'':'No seasons found.');
 });
 bind('map',async()=>{
+    requireProfile();
     check(el('mal').value||el('ani').value,'Enter a service ID.');
     await save('/Map',{Season:el('season').value,First:+el('first').value,Count:+el('count').value,Mal:+el('mal').value,Ani:+el('ani').value,Import:el('import').checked},'Mapping saved.');
     el('map').hidden=true;
@@ -171,12 +230,14 @@ for(const id of ['pin','redirect','ani-local'])bind('copy-'+id,async()=>{
     catch{say('Address selected. Use your browser’s Copy command.')}
 },'click');
 bind('ani-start',()=>{
+    requireProfile();
     const client=el('aid').value.trim();
     check(/^[1-9][0-9]*$/.test(client),'Enter the numeric application ID from AniList developer settings.');
     openAuth('https://anilist.co/api/v2/oauth/authorize',{client_id:client,response_type:'token'});
     say('Approve access on AniList, then paste the token in step 3.');
 });
 bind('ani-link',async()=>{
+    requireProfile();
     const raw=el('token').value.trim();el('token').value='';
     let Token=raw;
     if(raw.includes('://')||raw.includes('#')){
@@ -191,6 +252,7 @@ const random=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toSt
 let pending;
 const redirect=el('redirect').value;
 bind('mal-start',()=>{
+    requireProfile();
     const client=el('mid').value.trim();
     check(/^[A-Za-z0-9_-]{32}$/.test(client),'Use the 32-character Client ID from MAL API settings. Leave your username, password and client secret out of this field.');
     pending={client,state:random(),verifier:random(),expires:Date.now()+600000};
@@ -198,6 +260,7 @@ bind('mal-start',()=>{
     openAuth('https://myanimelist.net/v1/oauth2/authorize',{client_id:pending.client,response_type:'code',redirect_uri:redirect,code_challenge_method:'plain',code_challenge:pending.verifier,state:pending.state});
 });
 bind('mal-link',async()=>{
+    requireProfile();
     const raw=el('url').value.trim();el('url').value='';
     check(raw.startsWith(redirect+'?'),'Paste the full address after approval. It must include ?code=… and &state=…');
     const params=new URL(raw).searchParams;

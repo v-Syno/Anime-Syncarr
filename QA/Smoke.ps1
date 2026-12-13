@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][string]$Server, [switch]$Catalog)
 $ErrorActionPreference = 'Stop'
 $work = Join-Path ([IO.Path]::GetTempPath()) ("AnimeSyncarr-QA-" + [guid]::NewGuid().ToString("N"))
-$plugin = Join-Path $work 'plugins/AnimeSyncarr_0.1.1.0'
+$plugin = Join-Path $work 'plugins/AnimeSyncarr_0.1.2.0'
 New-Item -ItemType Directory -Path "$work/config" | Out-Null
 if (!$Catalog) {
     New-Item -ItemType Directory -Path $plugin | Out-Null
@@ -66,6 +66,16 @@ try {
     Assert-Status 'web/ConfigurationPage?name=Anime%20Syncarr' 200
     $status=Invoke-TestRequest AnimeSyncarr
     if (!$status.Users.Count -or $status.Live) {throw 'Unexpected defaults'}
+    function Assert-ConnectError($expected) {
+        $r=Invoke-WebRequest "$base/AnimeSyncarr/Connect/mal" -Headers $headers -Method Post -ContentType application/json -Body '{"Client":"invalid","Code":"dummy","Verifier":"dummy"}' -SkipHttpErrorCheck
+        if (($r.Content | ConvertFrom-Json).AnimeSyncarrError -ne $expected) {throw "Missing connection diagnostic $expected"}
+    }
+    Assert-ConnectError 'user'
+    $null=Invoke-TestRequest AnimeSyncarr/Settings @{User=$status.Users[0].Id;Threshold=81;Live=$true}
+    $saved=Invoke-TestRequest AnimeSyncarr
+    if ([guid]$saved.User -ne [guid]$login.User.Id -or $saved.Live -or $saved.Threshold -ne 81) {throw 'First save must persist without sending data'}
+    Assert-ConnectError 'malInput'
+    Write-Output 'PASS admin first save, live protection and MAL prerequisites'
     $null=Invoke-TestRequest AnimeSyncarr/Settings @{User=$login.User.Id;Threshold=85;Live=$false}
     $status=Invoke-TestRequest AnimeSyncarr
     if ([guid]$status.User -ne [guid]$login.User.Id) {throw 'Settings not persisted'}

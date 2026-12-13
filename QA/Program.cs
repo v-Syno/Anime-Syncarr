@@ -104,6 +104,19 @@ var body = handler.Requests[^2].Body;
 Test(login.Name == "bob" && body.Contains("code=test%2Bcode") &&
     body.Contains("redirect_uri=" + Uri.EscapeDataString(Providers.Redirect)) &&
     body.Contains("code_verifier=" + new string('b', 64)), "MAL authorization code exchange and callback");
+foreach (var pair in new[] { ("invalid_client", "malClient"), ("invalid_grant", "malGrant"), ("unknown", "malRejected") })
+{
+    handler.Add(System.Text.Json.JsonSerializer.Serialize(new { error = pair.Item1, message = "sensitive" }), HttpStatusCode.BadRequest);
+    try
+    {
+        await providers.MalLogin(new string('a', 32), "fake", new string('b', 64), default);
+        throw new InvalidOperationException("MAL failure expected");
+    }
+    catch (ServiceError ex)
+    {
+        Test(ex.LoginError == pair.Item2 && !ex.Message.Contains("sensitive"), "safe MAL diagnostic " + pair.Item2);
+    }
+}
 Console.WriteLine($"{passed} checks passed");
 
 sealed class Fixture : HttpMessageHandler

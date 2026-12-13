@@ -5,7 +5,10 @@ using System.Globalization;
 
 namespace AnimeSyncarr;
 
-public sealed class ServiceError(string safeMessage) : Exception(safeMessage);
+public sealed class ServiceError(string safeMessage, string? loginError = null) : Exception(safeMessage)
+{
+    public string? LoginError { get; } = loginError;
+}
 
 public sealed class Providers(HttpMessageHandler handler) : IDisposable
 {
@@ -26,13 +29,40 @@ public sealed class Providers(HttpMessageHandler handler) : IDisposable
         message.Headers.UserAgent.ParseAdd("AnimeSyncarr/0.1");
         using var response = await _http.SendAsync(message, ct);
         if (!response.IsSuccessStatusCode)
-            throw new ServiceError((int)response.StatusCode switch
+        {
+            var status = (int)response.StatusCode;
+            // Map only known OAuth error identifiers. Provider text may echo credentials.
+            string? reason = status switch
+            {
+                429 => "limited",
+                >= 500 => "providerDown",
+                _ => null
+            };
+            if (url == "https://myanimelist.net/v1/oauth2/token" && status is 400 or 401 or 403)
+            {
+                string? error = null;
+                try
+                {
+                    var jsonError = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct)) as JsonObject;
+                    if (jsonError?["error"] is JsonValue value) value.TryGetValue(out error);
+                }
+                catch (System.Text.Json.JsonException) { }
+                reason = error switch
+                {
+                    "invalid_client" or "unauthorized_client" => "malClient",
+                    "invalid_grant" => "malGrant",
+                    _ => status == 401 ? "malClient" : "malRejected"
+                };
+            }
+            if (url == MalBase + "users/@me") reason ??= "malProfile";
+            throw new ServiceError(status switch
             {
                 401 or 403 => "Access denied. Reconnect the account.",
                 429 => "Rate limited. Retrying later.",
                 404 => "Entry not found. Check the ID.",
-                _ => $"Service returned HTTP {(int)response.StatusCode}."
-            });
+                _ => $"Service returned HTTP {status}."
+            }, reason);
+        }
         var json = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct)) ?? throw new ServiceError("Empty response.");
         if (json["errors"] != null) throw new ServiceError("AniList rejected the request. Check your token and ID.");
         return json;

@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "0.1.2.0",
+        "changelog": "Save tracking before linking accounts, keep live writes paused until connected and explain setup or provider errors.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/v-Syno/Anime-Syncarr/releases/download/v0.1.2.0/AnimeSyncarr_0.1.2.0.zip",
+        "checksum": "f96496d6c02f223a2cc08e1a83b407b2",
+        "timestamp": "2026-12-13T10:03:32Z"
+      },
+      {
         "version": "0.1.1.0",
         "changelog": "Improved account setup, copyable redirect URLs, MAL application ID validation and AniList fallback for failed PIN pages.",
         "targetAbi": "12.4.0.0",

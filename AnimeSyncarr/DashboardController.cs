@@ -21,6 +21,8 @@ public record Login(string? Token, string? Client, string? Code, string? Verifie
 public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers services, IUserManager users,
     ILibraryManager library, IUserDataManager data) : ControllerBase
 {
+    private ObjectResult Failure(int status, string reason) => StatusCode(status, new { AnimeSyncarrError = reason });
+
     [HttpGet]
     public IActionResult Status()
     {
@@ -75,13 +77,15 @@ public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers
     [HttpPost("Settings")]
     public Task<IActionResult> Configure(Settings request, CancellationToken ct) => Locked(() =>
     {
-        if (request.Threshold is < 1 or > 100 || users.GetUserById(request.User) == null) return BadRequest();
+        if (request.User == Guid.Empty || users.GetUserById(request.User) == null) return Failure(400, "user");
+        if (request.Threshold is < 1 or > 100) return Failure(400, "threshold");
         var p = vault.Current;
         if (request.User != p.User && (p.Titles.Count != 0 || p.Mal != null || p.Ani != null))
-            return Conflict("Disconnect both services and remove mappings before changing users.");
-        if (request.Live && p.Mal == null && p.Ani == null) return Conflict("Connect at least one service first.");
-        vault.Edit(x => x with { User = request.User, Threshold = request.Threshold, Live = request.Live });
-        return Ok();
+            return Failure(409, "boundUser");
+        // Save the local profile even when a client asks for live sync before linking.
+        bool live = request.Live && (p.Mal != null || p.Ani != null);
+        vault.Edit(x => x with { User = request.User, Threshold = request.Threshold, Live = live });
+        return Ok(new { Live = live });
     }, ct);
 
     [HttpPost("Map")]
@@ -94,7 +98,7 @@ public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers
             library.GetItemById<Season>(r.Season, user) is not Season season) return BadRequest();
         var title = new Title(Guid.NewGuid(), r.Season, $"{season.SeriesName} · {season.Name}", r.First, r.Count, r.Mal, r.Ani);
         if (p.Titles.Count >= 1000 || p.Titles.Any(title.Overlaps))
-            return Conflict("Overlapping episodes, duplicate service ID or mapping limit reached.");
+            return Failure(409, "duplicateMap");
         if (r.Import)
         {
             var episodes = season.GetEpisodes(user, new DtoOptions(true), false).OfType<Episode>()
@@ -153,7 +157,9 @@ public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers
     {
         bool mal = service == "mal";
         var user = vault.Current.User;
-        if (user == Guid.Empty || (!mal && service != "ani")) return BadRequest();
+        if (vault.Unavailable) return Failure(503, "storage");
+        if (user == Guid.Empty || users.GetUserById(user) == null) return Failure(409, "user");
+        if (!mal && service != "ani") return BadRequest();
         Account a;
         try
         {
@@ -162,15 +168,21 @@ public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers
                 a = await services.MalLogin(input.Client, input.Code, input.Verifier, ct);
             else if (!mal && input.Token is { Length: > 0 } && !input.Token.Any(char.IsWhiteSpace))
                 a = await services.AniLogin(input.Token, ct);
-            else return BadRequest();
+            else return Failure(400, mal ? "malInput" : "aniInput");
         }
+        catch (ServiceError e)
+        {
+            return Failure(400, e.LoginError ?? (mal ? "malRejected" : "aniRejected"));
+        }
+        catch (HttpRequestException) { return Failure(502, "unreachable"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return Failure(504, "timeout"); }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
-            return BadRequest("Could not verify credentials. Check your client, callback and token.");
+            return Failure(502, "providerReply");
         }
         return await Locked(() =>
         {
-            if (vault.Current.User != user) return Conflict();
+            if (vault.Current.User != user) return Failure(409, "changedUser");
             vault.Edit(p =>
             {
                 foreach (var t in p.Titles)
@@ -195,9 +207,13 @@ public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers
 
     private async Task<IActionResult> Locked(Func<IActionResult> action, CancellationToken ct)
     {
-        if (vault.Unavailable) return StatusCode(503);
+        if (vault.Unavailable) return Failure(503, "storage");
         await gate.WaitAsync(ct);
         try { return action(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        {
+            return Failure(503, "write");
+        }
         finally { gate.Release(); }
     }
 }

@@ -18,11 +18,15 @@ const page = {
     addEventListener() {}
 };
 const opened = [], sent = [];
+const userId = '01'.repeat(16);
+let profile = '', failure;
 const api = {
     getUrl: path => path,
     ajax: async options => {
         if (options.type === 'POST') sent.push([options.url, JSON.parse(options.data)]);
-        return {Users: [], Titles: [], Threshold: 85};
+        if (failure) throw failure;
+        if (options.url.endsWith('/Settings')) profile = JSON.parse(options.data).User;
+        return {User:profile,Users: [{Id:userId,Name:'Admin'}], Titles: [], Threshold: 85};
     }
 };
 runInNewContext(html.split('<script type="text/javascript">')[1].split('</script>')[0], {
@@ -34,6 +38,17 @@ async function submit(id) {
     field(id).submit({preventDefault() {}});
     await new Promise(resolve => setImmediate(resolve));
 }
+await submit('mal-start');
+assert.match(notices.textContent,/Save tracking/);
+assert.equal(opened.length,0);
+field('user').value=userId;
+field('threshold').value='85';
+field('live').checked=true;
+field('live').disabled=true;
+await submit('settings');
+assert.deepEqual(sent.pop(),['AnimeSyncarr/Settings',{User:userId,Threshold:85,Live:false}]);
+assert.equal(field('live').disabled,true);
+assert.match(notices.textContent,/Tracking saved/);
 field('aid').value = ' 12345 ';
 await submit('ani-start');
 assert.equal(opened.pop().href,'https://anilist.co/api/v2/oauth/authorize?client_id=12345&response_type=token');
@@ -75,4 +90,18 @@ assert.equal(field('url').value,'');
 field('url').value=valid;
 await submit('mal-link');
 assert.equal(sent.length,0);
-console.log('PASS dashboard authorization URLs, token extraction, client ID validation, PKCE, state and replay checks');
+failure={status:400,json:async()=>({AnimeSyncarrError:'malGrant',raw:'NEVER_PRINT'})};
+await submit('mal-start');
+const next=opened.pop();
+field('url').value=redirect+'?code=fake&state='+next.searchParams.get('state');
+await submit('mal-link');
+assert.match(notices.textContent,/Connect MAL .*400.*fresh authorization/);
+assert.doesNotMatch(notices.textContent,/NEVER_PRINT/);
+failure={status:503,json:async()=>({animeSyncarrError:'write'})};
+await submit('settings');
+assert.match(notices.textContent,/Save tracking .*503.*write access/);
+failure={status:403,json:async()=>({AnimeSyncarrError:'NEVER_PRINT'})};
+await submit('settings');
+assert.match(notices.textContent,/Access denied/);
+assert.doesNotMatch(notices.textContent,/NEVER_PRINT/);
+console.log('PASS first save, connection errors, redaction, authorization URLs, PKCE, state and replay checks');
