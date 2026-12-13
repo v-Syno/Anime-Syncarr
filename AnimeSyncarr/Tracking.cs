@@ -92,8 +92,19 @@ public sealed class Delivery
 
 // Copy-on-write. Readers never observe an unfinished update. Credentials are
 // excluded from dashboard responses and kept outside plugin configuration XML.
+public sealed record ManualTick(Guid User, Guid Season, string Series, int? SeasonNumber,
+    int? Episode, int? End, bool Watched, DateTimeOffset At);
+
 public sealed class Vault
 {
+    // Keep only the most recent manual change for the selected user, in memory.
+    private volatile ManualTick? _last;
+    public ManualTick? LastTick(Guid user) => _last is { } tick && tick.User == user ? tick : null;
+
+    public void NoteTick(ManualTick tick)
+    {
+        if (tick.User != Guid.Empty && tick.User == Current.User) _last = tick;
+    }
     private readonly object _gate = new();
     private readonly IDataProtector? _protector;
     public bool Unavailable { get; }
@@ -135,6 +146,7 @@ public sealed class Vault
             var bytes = _protector.Protect(JsonSerializer.SerializeToUtf8Bytes(next));
             File.WriteAllBytes(_path + ".tmp", bytes);
             File.Move(_path + ".tmp", _path, true);
+            if (_current.User != next.User) _last = null;
             _current = next;
             return true;
         }

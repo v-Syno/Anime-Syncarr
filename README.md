@@ -23,7 +23,7 @@ The first release targets **Jellyfin Server 12.4** and .NET 10. Older Jellyfin r
 <details>
 <summary>Manual installation</summary>
 
-Download the plugin ZIP and SHA256SUMS from the [release page](https://github.com/v-Syno/Anime-Syncarr/releases). Verify the ZIP using `Get-FileHash` on Windows or `sha256sum` on Linux. Stop Jellyfin and extract the DLL directly into a new directory named `Anime Syncarr_0.1.2.0` under Jellyfin's plugins folder. Restart Jellyfin. Avoid keeping a second copy of the DLL in a different plugin folder.
+Download the plugin ZIP and SHA256SUMS from the [release page](https://github.com/v-Syno/Anime-Syncarr/releases). Verify the ZIP using `Get-FileHash` on Windows or `sha256sum` on Linux. Stop Jellyfin and extract the DLL directly into a new directory named `Anime Syncarr_0.1.3.0` under Jellyfin's plugins folder. Restart Jellyfin. Avoid keeping a second copy of the DLL in a different plugin folder.
 
 </details>
 
@@ -108,6 +108,13 @@ The worker checks for pending changes every three seconds. Network requests, ret
 
 Set the server or container timezone to your local timezone if the date near midnight matters. The plugin uses the server clock.
 
+## When a watched tick does not appear on your lists
+
+1. Confirm **Live sync enabled** under Tracking. Connecting either account pauses both services. Check the account names and IDs before turning live sync back on and saving.
+2. Use the same Jellyfin user selected under Tracking to mark an episode watched. Open Anime Syncarr and press **Refresh**. The latest manual tick appears under **Add a title**. This diagnostic is kept in memory for the selected user until a newer tick or a server restart. It can show an unmapped, non-anime episode. No unassigned title is sent to a service.
+3. If the tick is unmapped, choose **Map this season**, enter the full episode count and both service IDs, and select **Include existing Jellyfin watched ticks**. If it is already mapped, use **Rescan watched** on that title to merge older watched ticks and queue a fresh remote check. This preserves threshold-based watches, ratings and finish dates.
+4. Check **Progress & ratings** again after a few seconds. Each service reports paused, queued, synced, already ahead, already completed or an error. **Verify IDs** reads remote progress without changing it. The finale is held while earlier episodes are missing.
+
 ## Ratings
 
 Open **Progress & ratings** and press **Refresh** after playback. Select an episode, choose **1–10** and click **Rate**. Episode scores stay in the plugin. Both list integrations use a title-level score.
@@ -158,6 +165,6 @@ For a Windows integration test, use PowerShell 7 with the unpacked Jellyfin 12.4
 ./QA/Smoke.ps1 -Server 'C:\tools\jellyfin'
 ```
 
-The test starts a temporary loopback-only server, creates disposable users and three synthetic episodes, checks permissions, imports history, marks an episode watched and simulates playback at 86%. It then checks completion and both rating types. It stops the process and prints the temporary data path for inspection. The optional `-Catalog` switch installs the published release and compares its DLL to the local release build before restarting the test server. Use it with the exact packaged build.
+The test starts a temporary loopback-only server, creates disposable users and three synthetic episodes, checks permissions, imports history, marks an episode watched and simulates playback at 86%. It checks unmapped tick detection, rescan recovery, completion and both rating types. The offline worker test sends a manual watched event through the background service and verifies both outgoing requests with simulated API responses. It stops the process and prints the temporary data path for inspection. The optional `-Catalog` switch installs the published release and compares its DLL to the local release build before restarting the test server. Use it with the exact packaged build.
 
 For API details see the [AniList mutation reference](https://docs.anilist.co/reference/mutation) and [MyAnimeList API v2](https://myanimelist.net/apiconfig/references/api/v2).

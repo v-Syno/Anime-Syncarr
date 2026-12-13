@@ -2,6 +2,13 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using AnimeSyncarr;
+using System.Reflection;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Session;
+using MediaBrowser.Model.Entities;
+using Microsoft.Extensions.Logging.Abstractions;
 
 var passed = 0;
 void Test(bool ok, string description)
@@ -117,7 +124,58 @@ foreach (var pair in new[] { ("invalid_client", "malClient"), ("invalid_grant", 
         Test(ex.LoginError == pair.Item2 && !ex.Message.Contains("sensitive"), "safe MAL diagnostic " + pair.Item2);
     }
 }
+var workerDir = Directory.CreateTempSubdirectory("AnimeSyncarrWorker");
+try
+{
+    var vault = new Vault(workerDir.FullName);
+    var user = Guid.NewGuid();
+    var title = NewTitle();
+    vault.Edit(p => p with { User = user, Titles = [title], Live = true, Mal = new("mal", "secret"), Ani = new("ani", "secret") });
+    var data = DispatchProxy.Create<IUserDataManager, EventSourceStub>();
+    var sessions = DispatchProxy.Create<ISessionManager, EventSourceStub>();
+    var fixture = new Fixture();
+    fixture.Add("""{"num_episodes":3}""");
+    fixture.Add("""{"status":"watching","num_episodes_watched":2}""");
+    fixture.Add("""{"data":{"Media":{"episodes":3,"mediaListEntry":null}}}""");
+    fixture.Add("""{"data":{"SaveMediaListEntry":{"id":123,"progress":2,"status":"CURRENT"}}}""");
+    using var api = new Providers(fixture);
+    using var gate = new SyncLock();
+    using var worker = new Tracker(vault, sessions, data, api, gate, NullLogger<Tracker>.Instance);
+    await worker.StartAsync(default);
+    var events = (EventSourceStub)data;
+    var tick = new UserDataSaveEventArgs
+    {
+        UserId = Guid.NewGuid(), SaveReason = UserDataSaveReason.TogglePlayed,
+        Item = new Episode { SeasonId = title.Season, IndexNumber = 14 },
+        UserData = new UserItemData { Key = "test-episode", Played = true }
+    };
+    events.Saved!(data, tick);
+    Test(vault.Current.Titles[0].Progress == 0 && vault.LastTick(user) == null, "other user's tick is ignored");
+    tick.UserId = user;
+    events.Saved!(data, tick);
+    Test(vault.Current.Titles[0].Progress == 2, "tick becomes relative progress");
+    Test(vault.LastTick(user)?.Episode == 14 && vault.LastTick(Guid.NewGuid()) == null, "manual tick visible only for selected profile");
+    for (int i = 0; i < 100 && vault.Current.Titles[0].AniSync.Progress != 2; i++) await Task.Delay(100);
+    await worker.StopAsync(default);
+    var sent = vault.Current.Titles[0];
+    Test(sent.MalSync.Progress == 2 && sent.AniSync.Progress == 2, "background worker delivered to both services");
+    Test(sent.MalSync.Message == "Synced episode 2" && sent.AniSync.Message == "Synced episode 2", "per-service receipts show the sent episode");
+    Test(fixture.Requests.Count == 4 && fixture.Requests[1].Body.Contains("num_watched_episodes=2") &&
+        JsonNode.Parse(fixture.Requests[3].Body)!["variables"]!["progress"]!.GetValue<int>() == 2, "watched tick produces MAL and AniList writes");
+}
+finally { workerDir.Delete(true); }
 Console.WriteLine($"{passed} checks passed");
+
+public class EventSourceStub : DispatchProxy
+{
+    public EventHandler<UserDataSaveEventArgs>? Saved;
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        if (method?.Name == "add_UserDataSaved") Saved += (EventHandler<UserDataSaveEventArgs>)args![0]!;
+        if (method?.Name == "remove_UserDataSaved") Saved -= (EventHandler<UserDataSaveEventArgs>)args![0]!;
+        return null;
+    }
+}
 
 sealed class Fixture : HttpMessageHandler
 {

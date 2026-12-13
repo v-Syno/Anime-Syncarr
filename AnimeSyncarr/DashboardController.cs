@@ -27,9 +27,19 @@ public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers
     public IActionResult Status()
     {
         var p = vault.Current;
+        var tick = vault.LastTick(p.User);
+        var match = tick?.Episode is int episode ? p.Titles.Find(t =>
+            t.Season == tick.Season && episode < t.First + t.Count && (tick.End ?? episode) >= t.First) : null;
         return Ok(new
         {
             vault.Unavailable,
+            LastTick = tick == null ? null : new
+            {
+                tick.Season, tick.Series, tick.SeasonNumber, tick.Episode, tick.End, tick.Watched, tick.At,
+                Mapping = match?.Key,
+                InRange = match != null,
+                Recorded = match != null && match.Seen.Contains(Math.Max(1, tick.Episode!.Value - match.First + 1))
+            },
             p.User,
             p.Threshold,
             p.Live,
@@ -49,14 +59,19 @@ public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers
                 t.Progress,
                 t.Score,
                 Finished = t.Finished?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
-                MalState = Describe(t, t.MalSync, p.Mal),
-                AniState = Describe(t, t.AniSync, p.Ani)
+                MalState = Describe(t, t.MalSync, p.Mal, p.Live),
+                AniState = Describe(t, t.AniSync, p.Ani, p.Live)
             })
         });
     }
 
-    private static string Describe(Title t, Delivery d, Account? a) =>
-        a == null ? "Disconnected" : d.Pending(t) ? d.Failures > 0 ? d.Message! : "Queued" : d.Message ?? "Ready";
+    private static string Describe(Title t, Delivery d, Account? account, bool live)
+    {
+        if (account == null) return "Disconnected";
+        if (!live) return d.Pending(t) ? "Paused · turn on Live sync to send" : "Paused";
+        if (d.Pending(t)) return d.Failures > 0 ? d.Message! : $"Queued for episode {t.Progress}";
+        return d.Message ?? "Waiting for progress";
+    }
 
     [HttpGet("Search")]
     public IActionResult Search([FromQuery] string q)
@@ -99,16 +114,55 @@ public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers
         var title = new Title(Guid.NewGuid(), r.Season, $"{season.SeriesName} · {season.Name}", r.First, r.Count, r.Mal, r.Ani);
         if (p.Titles.Count >= 1000 || p.Titles.Any(title.Overlaps))
             return Failure(409, "duplicateMap");
-        if (r.Import)
-        {
-            var episodes = season.GetEpisodes(user, new DtoOptions(true), false).OfType<Episode>()
-                .Where(e => e.SeasonId == r.Season && e.IndexNumber.HasValue).ToList();
-            var history = data.GetUserDataBatch(episodes, user);
-            foreach (var ep in episodes)
-                if (history.TryGetValue(ep.Id, out var item) && item.Played)
-                    title.Observe(ep.IndexNumber!.Value, ep.IndexNumberEnd ?? ep.IndexNumber.Value, true, DateOnly.FromDateTime(DateTime.Now));
-        }
+        if (r.Import) ImportWatched(title, season, user);
         vault.Edit(x => { x.Titles.Add(title); return x; });
+        return Ok();
+    }, ct);
+
+    private void ImportWatched(Title title, Season season, Jellyfin.Database.Implementations.Entities.User user)
+    {
+        var episodes = season.GetEpisodes(user, new DtoOptions(true), false).OfType<Episode>()
+            .Where(e => e.SeasonId == title.Season && e.IndexNumber.HasValue).ToList();
+        var history = data.GetUserDataBatch(episodes, user);
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        foreach (var ep in episodes)
+            if (history.TryGetValue(ep.Id, out var item) && item.Played)
+                title.Observe(ep.IndexNumber!.Value, ep.IndexNumberEnd ?? ep.IndexNumber.Value, true, today);
+    }
+
+    [HttpPost("Rescan/{key:guid}")]
+    public Task<IActionResult> Rescan(Guid key, CancellationToken ct) => Locked(() =>
+    {
+        var profile = vault.Current;
+        var original = profile.Titles.Find(t => t.Key == key);
+        if (original == null) return NotFound();
+        var user = users.GetUserById(profile.User);
+        if (user == null) return Failure(409, "user");
+        if (library.GetItemById<Season>(original.Season, user) is not Season season)
+            return Failure(409, "missingSeason");
+
+        // Read Jellyfin outside the vault lock. Merge with the latest tracking data so
+        // that a skipped outro without a Jellyfin tick still counts.
+        var imported = new Title(key, original.Season, original.Name, original.First, original.Count, original.Mal, original.Ani);
+        ImportWatched(imported, season, user);
+        vault.Edit(p =>
+        {
+            var title = p.Titles.Single(t => t.Key == key);
+            var today = DateOnly.FromDateTime(DateTime.Now);
+            foreach (int episode in imported.Seen)
+            {
+                int number = title.First + episode - 1;
+                title.Observe(number, number, true, today);
+            }
+            // Re-read both services even if a previous delivery was acknowledged.
+            // Preserve score receipts to avoid overwriting an external rating.
+            foreach (var delivery in new[] { title.AniSync, title.MalSync })
+            {
+                delivery.Reset();
+                delivery.Progress = 0;
+            }
+            return p;
+        });
         return Ok();
     }, ct);
 

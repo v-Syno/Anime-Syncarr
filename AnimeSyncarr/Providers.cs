@@ -130,7 +130,7 @@ public sealed class Providers(HttpMessageHandler handler) : IDisposable
             media["title"]?["romaji"]?.GetValue<string>(), entry?["id"]?.GetValue<int>());
     }
 
-    public async Task Send(bool mal, string token, Title t, int score, CancellationToken ct)
+    public async Task<string> Send(bool mal, string token, Title t, int score, CancellationToken ct)
     {
         var old = await Read(mal, token, t, ct);
         if (old.Total > 0 && old.Total != t.Count)
@@ -141,7 +141,9 @@ public sealed class Providers(HttpMessageHandler handler) : IDisposable
         bool advance = !old.Complete && t.Progress > old.Progress;
         bool finish = done && !old.Complete;
         bool date = done && !old.Dated;
-        if (!advance && !finish && !date && score == 0) return;
+        if (!advance && !finish && !date && score == 0)
+            return old.Complete ? "Already completed on service" : $"Already at episode {old.Progress} on service";
+        string receipt = done ? "Completion synced" : $"Synced episode {t.Progress}";
 
         if (mal)
         {
@@ -158,7 +160,7 @@ public sealed class Providers(HttpMessageHandler handler) : IDisposable
             if (date && saved["finish_date"]?.GetValue<string>() != fields["finish_date"] &&
                 !(await Read(true, token, t, ct)).Dated)
                 throw new ServiceError("MAL did not confirm the finish date.");
-            return;
+            return receipt;
         }
 
         // Omit unchanged arguments entirely so a progress event cannot clear a score or date.
@@ -183,5 +185,6 @@ public sealed class Providers(HttpMessageHandler handler) : IDisposable
         if (row?["id"] == null || (advance && row["progress"]?.GetValue<int>() != t.Progress) ||
             (finish && row["status"]?.GetValue<string>() != "COMPLETED") || (date && row["completedAt"]?["year"] == null))
             throw new ServiceError("AniList did not confirm the update.");
+        return receipt;
     }
 }

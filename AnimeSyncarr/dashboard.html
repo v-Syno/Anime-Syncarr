@@ -64,6 +64,8 @@
 </section>
 <section>
 <h2>Add a title</h2>
+<p id="as-next"></p>
+<div id="as-tick" aria-live="polite"></div>
 <form class="as-row" id="as-find"><label>Series in your Jellyfin library<input id="as-query" required maxlength="120"></label><button>Find seasons</button></form>
 <form id="as-map" hidden>
 <label>Jellyfin season<select id="as-season" required></select></label>
@@ -94,6 +96,7 @@ const hints={
     threshold:'Enter a watched percentage from 1 to 100.',
     boundUser:'Disconnect your accounts and remove existing mappings before changing users.',
     changedUser:'The tracking user changed. Refresh and authorize again.',
+    missingSeason:'Jellyfin could not find this season for the selected user. Check library access and the mapping.',
     duplicateMap:'Check for overlapping episodes or duplicate service IDs. The limit is 1,000 mappings.',
     storage:'Cannot read the saved profile. Check Jellyfin’s data directory and restore the profile and keys together.',
     write:'Could not save. Check free space and Jellyfin’s write access to the AnimeSyncarr data and keys folders.',
@@ -155,6 +158,32 @@ function node(tag,text,cls){
 function button(text,fn,cls){
     const b=node('button',text,cls);b.type='button';b.onclick=()=>run(fn);return b;
 }
+function drawTick(s){
+    const tick=s.lastTick, target=el('tick');
+    target.replaceChildren();
+    if(!tick)return;
+    const season=tick.series+' · Season '+(tick.seasonNumber??'?');
+    const label=season+' · E'+(tick.episode??'?')+(tick.end>tick.episode?'–'+tick.end:'');
+    const line=node('p','Last Jellyfin tick · '+label+' · '+(tick.watched?'Watched':'Unwatched')+' · '+new Date(tick.at).toLocaleString());
+    target.append(line);
+    if(!tick.episode||/^0+$/.test((tick.season||'').replaceAll('-',''))){
+        target.append(node('small','Jellyfin must identify a season and positive episode number for this file.'));
+    }else if(!tick.inRange){
+        target.append(node('p','This episode has no matching season and episode range. Add a mapping to track it.'));
+        target.append(button('Map this season',()=>{
+            requireProfile();
+            el('map').reset();
+            el('season').replaceChildren(new Option(season,tick.season));
+            el('map').hidden=false;
+            el('count').focus();
+            say('Enter the full episode count and service IDs. Select Include existing Jellyfin watched ticks to import past activity.');
+        }));
+    }else if(tick.watched&&!tick.recorded){
+        target.append(node('p','This tick is missing from local progress. Use Rescan watched on the title below.'));
+    }else if(!tick.watched){
+        target.append(node('small','Unticking never reduces progress on MAL or AniList.'));
+    }
+}
 function draw(t){
     const card=node('article'), end=t.first+t.count-1;
     card.append(node('h3',t.name+' · E'+t.first+'–'+end));
@@ -163,9 +192,12 @@ function draw(t){
     const missing=Array.from({length:t.count},(_,i)=>i+1).filter(i=>!seen.has(i));
     card.append(node('p',t.seen.length+' / '+t.count+' watched · '+(t.finished?'Completed '+t.finished:
         'Progress '+t.progress+' · Missing '+missing.slice(0,12).map(n=>'E'+(n+t.first-1)).join(', ')+(missing.length>12?' …':''))));
+    if(!t.finished && seen.has(t.count))card.append(node('p','Finale held until all missing episodes are watched.'));
     const state=[];
     if(t.mal)state.push('MAL #'+t.mal+' · '+t.malState);
     if(t.ani)state.push('AniList #'+t.ani+' · '+t.aniState);
+    if(!t.mal)state.push('No MAL ID mapped');
+    if(!t.ani)state.push('No AniList ID mapped');
     card.append(node('small',state.join('  /  ')));
     const row=node('div',null,'as-row'), which=node('select'), score=node('select');
     which.setAttribute('aria-label','Rating target');score.setAttribute('aria-label','Score');
@@ -179,6 +211,11 @@ function draw(t){
         await save('/Rate',{Key:t.key,Episode:+which.value,Score:+score.value},+which.value?'Episode rating saved locally.':'Title rating saved.');
     }),button('Verify IDs',async()=>say((await api('/Verify/'+t.key)).join(' / ')),'secondary'),button('Retry',()=>save('/Retry/'+t.key,{},'Retry requested.'),'secondary'),button('Remove',async()=>{
         if(window.confirm('Remove this mapping and local ratings? Remote entries will stay unchanged.'))await save('/Remove/'+t.key,{},'Mapping removed.');
+    },'secondary'));
+    row.append(button('Rescan watched',async()=>{
+        if(window.confirm('Import existing Jellyfin watched ticks for this mapping and recheck remote progress? Live sync will send any advances.')) {
+            await save('/Rescan/'+t.key,{},'Watched history merged. Refresh in a few seconds to see the service results.');
+        }
     },'secondary'));
     card.append(row);return card;
 }
@@ -200,6 +237,11 @@ async function load(){
         'Turning on live sync sends queued progress and title ratings to connected accounts.';
     el('ani-label').textContent='AniList · '+(s.ani||'Disconnected');
     el('mal-label').textContent='MyAnimeList · '+(s.mal||'Disconnected');
+    el('next').textContent=!savedUser?'Save a tracking user first.':!s.titles.length?
+        'No seasons mapped yet. Only mapped episodes sync. Find a series below, add the season and include existing watched ticks.':
+        !s.live?'Remote writes are paused. Enable Live sync and save tracking after verifying your IDs.':
+        'Tracking '+s.titles.length+' mapping(s). Each season needs a matching range and service IDs.';
+    drawTick(s);
     el('list').replaceChildren(...s.titles.map(draw));
     if(!s.titles.length)el('list').append(node('p','Find a season above to start tracking.'));
 }
@@ -208,9 +250,10 @@ bind('settings',async()=>{
     const live=!el('live').disabled&&el('live').checked;
     await api('/Settings',{User:el('user').value,Threshold:+el('threshold').value,Live:live});
     await load();
-    say(el('live').disabled?'Tracking saved. You can now authorize MAL or AniList.':'Tracking saved.');
+    say(el('live').disabled?'Tracking saved. You can now authorize MAL or AniList.':
+        el('live').checked?'Live sync enabled for mapped titles.':'Tracking saved locally. Live sync is off.');
 });
-bind('refresh',async()=>{await load();say('Updated.')},'click');
+bind('refresh',async()=>{await load();say(el('next').textContent)},'click');
 bind('find',async()=>{
     requireProfile();
     const rows=normalize(await api('/Search?q='+encodeURIComponent(el('query').value)));

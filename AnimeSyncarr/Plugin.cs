@@ -77,6 +77,9 @@ public sealed class Tracker(Vault vault, ISessionManager sessions, IUserDataMana
     private void Saved(object? sender, UserDataSaveEventArgs e)
     {
         if (e.UserId != vault.Current.User || e.Item is not Episode ep) return;
+        if (e.SaveReason == UserDataSaveReason.TogglePlayed)
+            vault.NoteTick(new(e.UserId, ep.SeasonId, ep.SeriesName ?? "Episode", ep.ParentIndexNumber,
+                ep.IndexNumber, ep.IndexNumberEnd, e.UserData.Played, DateTimeOffset.UtcNow));
         if (e.SaveReason == UserDataSaveReason.TogglePlayed ||
             (e.UserData.Played && e.SaveReason is UserDataSaveReason.PlaybackFinished
                 or UserDataSaveReason.PlaybackProgress or UserDataSaveReason.UpdateUserData))
@@ -137,6 +140,7 @@ public sealed class Tracker(Vault vault, ISessionManager sessions, IUserDataMana
         if (t == null) return;
 
         string? error = null;
+        string? receipt = null;
         int score = t.Finished.HasValue && State(t).Score != t.Score ? t.Score : 0;
         try
         {
@@ -145,7 +149,7 @@ public sealed class Tracker(Vault vault, ISessionManager sessions, IUserDataMana
                 account = await providers.Refresh(account, ct);
                 vault.Edit(x => x with { Mal = account });
             }
-            await providers.Send(mal, account.Token, t, score, ct);
+            receipt = await providers.Send(mal, account.Token, t, score, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -165,7 +169,7 @@ public sealed class Tracker(Vault vault, ISessionManager sessions, IUserDataMana
                 state.Reset();
                 state.Progress = t.Progress;
                 if (score != 0) state.Score = score;
-                state.Message = "Synced";
+                state.Message = receipt;
             }
             else
             {

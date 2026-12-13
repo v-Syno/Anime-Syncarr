@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][string]$Server, [switch]$Catalog)
 $ErrorActionPreference = 'Stop'
 $work = Join-Path ([IO.Path]::GetTempPath()) ("AnimeSyncarr-QA-" + [guid]::NewGuid().ToString("N"))
-$plugin = Join-Path $work 'plugins/AnimeSyncarr_0.1.2.0'
+$plugin = Join-Path $work 'plugins/AnimeSyncarr_0.1.3.0'
 New-Item -ItemType Directory -Path "$work/config" | Out-Null
 if (!$Catalog) {
     New-Item -ItemType Directory -Path $plugin | Out-Null
@@ -103,7 +103,15 @@ try {
     $seasons=Invoke-TestRequest 'AnimeSyncarr/Search?q=Syncarr'
     if (!$seasons.Count) {throw 'Season not found'}
     $null=Invoke-TestRequest "UserPlayedItems/$($eps[0].Id)?userId=$($login.User.Id)" @{}
-    $null=Invoke-TestRequest AnimeSyncarr/Map @{Season=$seasons[0].Id;First=1;Count=3;Mal=1;Ani=2;Import=$true}
+    $tick=(Invoke-TestRequest AnimeSyncarr).LastTick
+    if (!$tick.Watched -or $tick.InRange -or $tick.Episode -ne 1 -or [guid]$tick.Season -ne [guid]$seasons[0].Id) {throw "Missing unmapped tick $($tick|ConvertTo-Json)"}
+    $null=Invoke-TestRequest AnimeSyncarr/Map @{Season=$seasons[0].Id;First=1;Count=3;Mal=1;Ani=2;Import=$false}
+    $mapped=Invoke-TestRequest AnimeSyncarr
+    if (!$mapped.LastTick.InRange -or $mapped.LastTick.Recorded) {throw 'Existing tick should be available for import'}
+    $null=Invoke-TestRequest "AnimeSyncarr/Rescan/$($mapped.Titles[0].Key)" @{}
+    $rescanned=Invoke-TestRequest AnimeSyncarr
+    if (!$rescanned.LastTick.Recorded -or $rescanned.Titles[0].Progress -ne 1) {throw 'Rescan missed watched tick'}
+    Write-Output 'PASS unmapped tick, mapping and watched-history recovery'
     $null=Invoke-TestRequest "UserPlayedItems/$($eps[2].Id)?userId=$($login.User.Id)" @{}
     $t=(Invoke-TestRequest AnimeSyncarr).Titles[0]
     if ($t.Seen.Count -ne 2 -or $t.Finished -or $t.Progress -ne 1) {throw "Skipped episode check failed $($t | ConvertTo-Json)"}
@@ -117,7 +125,9 @@ try {
     if (!$t.Finished -or $t.Progress -ne 3) {throw "Live progress failed $($t | ConvertTo-Json)"}
     $null=Invoke-TestRequest Sessions/Playing/Stopped $play
     $null=Invoke-TestRequest AnimeSyncarr/Rate @{Key=$t.Key;Episode=0;Score=9}
+    $null=Invoke-TestRequest "AnimeSyncarr/Rescan/$($t.Key)" @{}
     $t=(Invoke-TestRequest AnimeSyncarr).Titles[0]
+    if (!$t.Finished -or $t.Progress -ne 3) {throw 'Rescan lost threshold progress'}
     if ($t.Score -ne 9 -or $t.Ratings.'3' -ne 7) {throw 'Score mismatch'}
     Write-Output 'PASS history import, manual tick, gap, live playback, finish and both ratings'
     $null=Invoke-TestRequest Users/New @{Name='Viewer';Password=$pw}
