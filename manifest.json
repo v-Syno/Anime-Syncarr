@@ -3,10 +3,18 @@
     "guid": "2dbaf87a-19a9-499d-a18a-31faee35a277",
     "name": "Anime Syncarr",
     "overview": "Sync anime progress and ratings to MyAnimeList and AniList.",
-    "description": "Track episodes during playback, after skipped credits or when marked watched. Map split seasons, check for missing episodes, record finish dates and rate titles and individual episodes in the dashboard.",
+    "description": "Track anime during playback or from watched ticks. Discover split seasons, sync progress and finish dates, and score episodes and seasons in Jellyfin Web with optional popups.",
     "owner": "v-Syno",
     "category": "General",
     "versions": [
+      {
+        "version": "0.3.0.0",
+        "changelog": "Jellyfin Web ratings. Episode prompts at 80% or before the outro, a season prompt after all episodes, separate switches, a Rate season button and ElegantFin styling. Restart and hard-refresh Jellyfin Web.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/v-Syno/Anime-Syncarr/releases/download/v0.3.0.0/AnimeSyncarr_0.3.0.0.zip",
+        "checksum": "b35ab1fc04ec6bbe47f376b7c0fc4a25",
+        "timestamp": "2026-12-13T11:33:39Z"
+      },
       {
         "version": "0.2.1.0",
         "changelog": "Resolve conflicting film and season IDs using verified TVDB ranges and AniList titles. Improve split season matching, review details and scan counts. Restart Jellyfin and run Scan & map.",

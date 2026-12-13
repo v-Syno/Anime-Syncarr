@@ -29,6 +29,7 @@ public sealed class Registration : IPluginServiceRegistrator
     public void RegisterServices(IServiceCollection services, IServerApplicationHost host)
     {
         services.AddSingleton<Vault>();
+        services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, WebRatingsFilter>();
         services.AddSingleton(_ => new Providers(new SocketsHttpHandler
         {
             AllowAutoRedirect = false,

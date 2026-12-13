@@ -1,6 +1,6 @@
 # Anime Syncarr
 
-A Jellyfin 12.4 server plugin that sends anime progress, completion dates and title scores to **MyAnimeList**, **AniList**, or both. It tracks one Jellyfin user and uses an administrator dashboard for setup and ratings.
+A Jellyfin 12.4 server plugin that sends anime progress, completion dates and title scores to **MyAnimeList**, **AniList**, or both. It tracks one Jellyfin user. Rate episodes from the player or a season page in Jellyfin Web. The administrator dashboard handles setup and provides another way to rate.
 
 If your player offers the next episode during the credits, Jellyfin may leave the current episode unfinished. Anime Syncarr listens while you watch. With the default threshold, reaching **20:24 of a 24-minute episode** counts even if you skip the outro and Jellyfin never sets the watched tick.
 
@@ -23,7 +23,7 @@ The first release targets **Jellyfin Server 12.4** and .NET 10. Older Jellyfin r
 <details>
 <summary>Manual installation</summary>
 
-Download the plugin ZIP and SHA256SUMS from the [release page](https://github.com/v-Syno/Anime-Syncarr/releases). Verify the ZIP using `Get-FileHash` on Windows or `sha256sum` on Linux. Stop Jellyfin and extract the DLL directly into a new directory named `Anime Syncarr_0.2.1.0` under Jellyfin's plugins folder. Restart Jellyfin. Avoid keeping a second copy of the DLL in a different plugin folder.
+Download the plugin ZIP and SHA256SUMS from the [release page](https://github.com/v-Syno/Anime-Syncarr/releases). Verify the ZIP using `Get-FileHash` on Windows or `sha256sum` on Linux. Stop Jellyfin and extract the DLL directly into a new directory named `Anime Syncarr_0.3.0.0` under Jellyfin's plugins folder. Restart Jellyfin. Avoid keeping a second copy of the DLL in a different plugin folder.
 
 </details>
 
@@ -146,13 +146,33 @@ Set the server or container timezone to your local timezone if the date near mid
 
 ## Ratings
 
-Open **Progress & ratings** and press **Refresh** after playback. Select an episode, choose **1–10** and click **Rate**. Episode scores stay in the plugin. Both list integrations use a title-level score.
+| Episode prompt | Season prompt |
+| --- | --- |
+| ![Episode rating with a 1–10 scale and Skip button](docs/episode-prompt.png) | ![Season rating after the last missing episode](docs/season-prompt.png) |
 
-After every episode in a mapping is watched, select **Whole title** to submit or change the season or series score. An 8 sends 8 to MAL and a raw 80/100 to AniList. Episode ratings never replace the title score. Ratings are entered on the administrator dashboard. This release does not add a post-playback popup to TV apps.
+### During playback
+
+Update the plugin, restart Jellyfin and hard-refresh Jellyfin Web. Sign in as the tracking user. Under **Dashboard → Plugins → Anime Syncarr → Tracking**, change the **Jellyfin Web ratings** options and choose **Save tracking**. Both popups start enabled. Changes apply from the next playback.
+
+- **Episode popup** offers a 1–10 score for an unrated episode. Choose **At 80% watched** (default) or **5 seconds before the outro**. The latter reads Jellyfin's Outro media segment, including markers supplied by compatible plugins. If no usable marker is available, it falls back to 80%. The timing does not change **Watched at (%)**. Choosing a score never marks anything watched.
+- **Season popup** waits for the server to confirm every episode across all mapped parts is watched. The count comes from each mapping. If a numbered local episode is outside all mapped ranges, finish mapping the season first. Eight watched episodes finish an eight-episode season. Eight episodes on disk out of twelve cannot finish a twelve-episode season. Watching a missing episode last can also trigger the prompt. Split releases offer a separate score for each unrated service entry.
+- Select a number to save immediately or choose **Skip**. The prompt leaves playback running and closes automatically after 20 seconds unless you interact with it. If both ratings are due, the second waits for the first. Scans and manual watched ticks without an active web player do not open popups.
+
+### From a season page
+
+Open a mapped season and select **★ Rate season** beside the playback controls. Select an episode to add or change its score. When every mapped episode is watched, the selector also offers the season or its individual part ranges. This button works with either popup turned off.
+
+Episode ratings stay local. A completed title's score goes to the connected services with Live sync enabled. An 8 sends 8 to MAL and a raw 80/100 to AniList. To rate from the administrator dashboard, open **Progress & ratings**, press **Refresh**, choose an episode or a finished mapping's **Whole title**, select **1–10** and click **Rate**.
+
+### Client support and themes
+
+These controls run in the Jellyfin Web client served by the plugin's Jellyfin server. A small bundled script is included in the HTML response in memory. No web files are edited on disk. Native players, external players, casting and separately hosted web apps do not receive this overlay. Browser modes that display only the video surface can hide HTML controls. Use the season page or dashboard for those sessions.
+
+ElegantFin users can keep their existing custom CSS. The popup inherits `--uiAccentColor`, `--darkerGradientPoint`, `--lighterGradientPoint` and `--appBarHeight`. Its styles are scoped so they leave wallpapers, navigation and other plugins' controls alone. Anime Syncarr makes no theme downloads.
 
 ## Privacy and recovery
 
-- Only the selected user's mapped episodes are tracked. To switch users, disconnect accounts and remove existing mappings first. Removing a mapping clears its local history and scores. It leaves external entries alone.
+- Only the selected user's mapped episodes are tracked. The web rating endpoints allow the signed-in tracking user to read and score accessible mappings. They do not grant access to administrative settings. To switch users, disconnect accounts and remove existing mappings first. Removing a mapping clears its local history and scores. It leaves external entries alone.
 - The server stores a protected profile and its key ring under `AnimeSyncarr` in Jellyfin's data directory. Protect and back up that whole directory together. Anyone with access to both the key ring and profile may be able to recover the tokens. A damaged profile disables tracking to prevent accidental replacement.
 - Credentials are excluded from the dashboard status response. Account requests use fixed HTTPS endpoints with redirects disabled. The public TVDB cross-reference download follows HTTPS redirects only to allowlisted GitHub hosts. It does not send media files to either service.
 - Disconnecting clears the local service credentials and pauses sync. Revoke access in the provider's account settings to invalidate an issued token. Before uninstalling permanently, disconnect both accounts and retain or remove the plugin data directory according to your backup needs.
@@ -168,6 +188,8 @@ After every episode in a mapping is watched, select **Whole title** to submit or
 | Library search is empty | Save the correct user, check library access and confirm Jellyfin recognizes the files as numbered episodes in a series. |
 | Skipped credits still leave a gap | Check the last position reported by the client. Lower the threshold or manually tick the episode. A client that reports neither progress nor a watched event cannot trigger sync. |
 | Stuck on Queued | Check the live sync switch after linking accounts. Refresh to see the latest service response. |
+| Rating controls missing | Restart after upgrading, hard-refresh the server-hosted web client, check the signed-in tracking user and season mapping, and check that a proxy is not serving a cached index. |
+| No season prompt | Check missing episodes and split parts under Progress & ratings. Already scored entries can be edited from the season page. |
 | Wrong season or count | Pause sync. Verify both IDs and the full count. Record any local scores before removing and recreating the mapping. |
 | MAL did not confirm the finish date | Inspect the remote entry. The plugin checks for a returned date and retries when MAL does not acknowledge it. |
 | Service rejects the request | Reconnect the affected account, verify IDs, re-enable live sync and retry. |
@@ -184,7 +206,7 @@ dotnet package list --project AnimeSyncarr --vulnerable --include-transitive
 
 The plugin assembly is `AnimeSyncarr/bin/Release/net10.0/AnimeSyncarr.dll`. Package this DLL at the ZIP root. Jellyfin supplies its own server dependencies. The root [manifest.json](manifest.json) uses Jellyfin's MD5 field for the exact ZIP bytes. Release assets include a separate SHA-256 checksum.
 
-Run `node QA/authorization.mjs` with Node.js 22+ to test dashboard authorization and callback handling offline.
+Run `node QA/authorization.mjs` with Node.js 22+ to test dashboard authorization and callback handling offline. Run `node QA/ratings.mjs` for prompt timing, segment fallback, toggles, completion and score selection.
 
 The QA console runs offline against in-memory HTTP fixtures. It checks thresholds, gaps, split numbering, ratings, persistence, credential protection, provider request fields and error handling. The external account flows and live list writes still need validation against real accounts.
 
@@ -195,5 +217,7 @@ For a Windows integration test, use PowerShell 7 with the unpacked Jellyfin 12.4
 ```
 
 The test starts a temporary loopback-only server, creates disposable users and three synthetic episodes, checks permissions, imports history, marks an episode watched and simulates playback at 86%. It checks unmapped tick detection, rescan recovery, completion and both rating types. The offline worker test sends a manual watched event through the background service and verifies both outgoing requests with simulated API responses. It stops the process and prints the temporary data path for inspection. The optional `-Discovery` switch also adds a synthetic show with a public TVDB ID, waits for automatic discovery, and checks both service IDs, full episode count, watch import and protection against duplicates. It also checks recovery from a conflicting MAL film ID on a synthetic second season of Made in Abyss. It requires access to GitHub and AniList. The optional `-Catalog` switch installs the published release and compares its DLL to the local release build before restarting the test server. Use it with the exact packaged build.
+
+Use `-Browser` with Edge and Playwright Core available to Node for a headless playback test. Set `SYNCARR_QA_PLAYWRIGHT` to a local Playwright Core directory if needed. Optionally set `SYNCARR_QA_THEME` to a local ElegantFin CSS file to check theming. The browser uses a disposable account on the loopback test server.
 
 For API details see the [AniList mutation reference](https://docs.anilist.co/reference/mutation) and [MyAnimeList API v2](https://myanimelist.net/apiconfig/references/api/v2).

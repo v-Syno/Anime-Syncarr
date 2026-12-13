@@ -4,10 +4,13 @@ using MediaBrowser.Common.Configuration;
 
 namespace AnimeSyncarr;
 
+public record RatingOptions(bool Episodes = true, bool Seasons = true, bool BeforeOutro = false);
+
 public sealed record Profile
 {
     public Guid User { get; init; }
     public int Threshold { get; init; } = 85;
+    public RatingOptions Prompts { get; init; } = new();
     public bool Live { get; init; }
     public Account? Mal { get; init; }
     public Account? Ani { get; init; }

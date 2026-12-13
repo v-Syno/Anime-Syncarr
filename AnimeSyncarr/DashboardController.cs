@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace AnimeSyncarr;
 
-public record Settings(Guid User, int Threshold, bool Live);
+public record Settings(Guid User, int Threshold, bool Live, RatingOptions? Prompts = null);
 public record MapRequest(Guid Season, int First, int Count, int Mal, int Ani, bool Import);
 public record Rating(Guid Key, int Episode, int Score);
 public record Login(string? Token, string? Client, string? Code, string? Verifier);
@@ -42,6 +42,7 @@ public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers
             },
             p.User,
             p.Threshold,
+            p.Prompts,
             p.Live,
             Mal = p.Mal?.Name,
             Ani = p.Ani?.Name,
@@ -131,6 +132,7 @@ public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers
         vault.Edit(x => x with
         {
             User = request.User, Threshold = request.Threshold, Live = live,
+            Prompts = request.Prompts ?? x.Prompts,
             Scan = x.User == request.User ? x.Scan : null,
             Excluded = x.User == request.User ? x.Excluded : []
         });

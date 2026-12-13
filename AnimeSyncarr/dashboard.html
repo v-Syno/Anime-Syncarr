@@ -4,6 +4,7 @@
 <body>
 <div id="animeSyncarr" data-role="page" class="page type-interior pluginConfigurationPage">
 <style>
+#animeSyncarr{--as-accent:var(--uiAccentColor,#8b5cf6);--as-panel:var(--lighterGradientPoint,#151024)}
 #animeSyncarr .as-wrap{max-width:56rem;margin:auto;padding:1rem 4% 6rem}
 #animeSyncarr section,#animeSyncarr article{padding:1rem 0;border-bottom:1px solid #8885}
 #animeSyncarr .as-row{display:flex;gap:.8rem;align-items:end;flex-wrap:wrap;margin:.8rem 0}
@@ -11,16 +12,16 @@
 #animeSyncarr .as-check{display:flex;flex-direction:row;align-items:center;min-height:2.6rem}
 #animeSyncarr input:not([type=checkbox]),#animeSyncarr select,#animeSyncarr button{font:inherit;border-radius:.4rem;padding:.7rem;min-width:0;border:1px solid #8888;color:inherit;background:#85858519}
 #animeSyncarr option{background:#202328;color:white}
-#animeSyncarr button{cursor:pointer;background:#008b86;color:white;border:0}
-#animeSyncarr button:hover{background:#036a68}
+#animeSyncarr button{cursor:pointer;background:var(--as-accent);color:white;border:0}
+#animeSyncarr button:hover{filter:brightness(1.12)}
 #animeSyncarr button.secondary{background:#6666;color:inherit}
 #animeSyncarr small,#animeSyncarr p{opacity:.84;line-height:1.5;overflow-wrap:anywhere}
 #animeSyncarr summary{cursor:pointer;padding:.7rem 0}
 #animeSyncarr h2,#animeSyncarr h3{margin:.3rem 0}
-#animeSyncarr output{position:sticky;top:5rem;z-index:1;display:block;background:#15464b;color:white;padding:.7rem;border-radius:.4rem}
+#animeSyncarr output{position:sticky;top:var(--appBarHeight,5rem);z-index:1;display:block;background:var(--as-panel);color:white;padding:.7rem;border-radius:.4rem}
 #animeSyncarr output:empty{display:none}
-#animeSyncarr progress{width:100%;accent-color:#19c4b8}
-#animeSyncarr a{color:#22bfb5}
+#animeSyncarr progress{width:100%;accent-color:var(--as-accent)}
+#animeSyncarr a{color:color-mix(in srgb,var(--as-accent),white 42%)}
 </style>
 <div data-role="content"><div class="content-primary"><div class="as-wrap">
 <h1>Anime Syncarr</h1>
@@ -32,6 +33,15 @@
 <label>Jellyfin user<select id="as-user" required></select></label>
 <label>Watched at (%)<input id="as-threshold" type="number" min="1" max="100" required></label>
 <label class="as-check"><input id="as-live" type="checkbox" disabled>Live sync</label>
+<div style="flex-basis:100%">
+<h3>Jellyfin Web ratings</h3>
+<div class="as-row">
+<label class="as-check"><input id="as-episode-pop" type="checkbox" checked>Episode popup</label>
+<label class="as-check"><input id="as-season-pop" type="checkbox" checked>Season popup after all episodes</label>
+<label>Episode prompt timing<select id="as-timing"><option value="percent">At 80% watched</option><option value="outro">5 seconds before the outro</option></select></label>
+</div>
+<small>Without an outro marker, the episode prompt appears at 80%. These settings leave your watched threshold and the Rate season button unchanged.</small>
+</div>
 <button>Save tracking</button>
 </form>
 <small id="as-hint">Select a Jellyfin user and save tracking first. Live sync unlocks after linking an account.</small>
@@ -308,6 +318,9 @@ async function load(withDiscovery=true){
     el('user').replaceChildren(new Option('Select user',''),...s.users.map(u=>new Option(u.name,u.id)));
     savedUser=s.users.some(u=>u.id===s.user)?s.user:'';
     el('user').value=savedUser;el('threshold').value=s.threshold;
+    el('episode-pop').checked=s.prompts?.episodes??true;
+    el('season-pop').checked=s.prompts?.seasons??true;
+    el('timing').value=s.prompts?.beforeOutro?'outro':'percent';
     el('live').disabled=!s.mal && !s.ani;
     el('live').checked=!el('live').disabled && s.live;
     el('hint').textContent=!savedUser?hints.user:el('live').disabled?
@@ -327,7 +340,8 @@ async function load(withDiscovery=true){
 async function save(path,body,msg){await api(path,body);await load();say(msg)}
 bind('settings',async()=>{
     const live=!el('live').disabled&&el('live').checked;
-    await api('/Settings',{User:el('user').value,Threshold:+el('threshold').value,Live:live});
+    await api('/Settings',{User:el('user').value,Threshold:+el('threshold').value,Live:live,
+        Prompts:{Episodes:el('episode-pop').checked,Seasons:el('season-pop').checked,BeforeOutro:el('timing').value==='outro'}});
     await load();
     say(el('live').disabled?'Tracking saved. You can now authorize MAL or AniList.':
         el('live').checked?'Live sync enabled for mapped titles.':'Tracking saved locally. Live sync is off.');

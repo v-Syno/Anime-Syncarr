@@ -91,7 +91,7 @@ public sealed class LibraryScanner(Vault vault, ILibraryManager library, IUserMa
         return 0;
     }
 
-    private static List<Episode> Episodes(Season season, User user) =>
+    internal static List<Episode> Episodes(Season season, User user) =>
         season.GetEpisodes(user, new DtoOptions(true), false).OfType<Episode>()
             .Where(e => !e.IsVirtualItem && e.SeasonId == season.Id && e.IndexNumber > 0).ToList();
 

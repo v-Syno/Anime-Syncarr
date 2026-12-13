@@ -1,8 +1,8 @@
 # Runs a fresh local-only Jellyfin instance from an unpacked Windows build.
-param([Parameter(Mandatory)][string]$Server, [switch]$Catalog, [switch]$Discovery)
+param([Parameter(Mandatory)][string]$Server, [switch]$Catalog, [switch]$Discovery, [switch]$Browser)
 $ErrorActionPreference = 'Stop'
 $work = Join-Path ([IO.Path]::GetTempPath()) ("AnimeSyncarr-QA-" + [guid]::NewGuid().ToString("N"))
-$plugin = Join-Path $work 'plugins/AnimeSyncarr_0.2.1.0'
+$plugin = Join-Path $work 'plugins/AnimeSyncarr_0.3.0.0'
 New-Item -ItemType Directory -Path "$work/config" | Out-Null
 if (!$Catalog) {
     New-Item -ItemType Directory -Path $plugin | Out-Null
@@ -63,6 +63,10 @@ try {
         Assert-Status AnimeSyncarr 401
         $headers.Authorization=$client+', Token="'+$login.AccessToken+'"'
     }
+    $index=(Invoke-WebRequest "$base/web/index.html").Content
+    if ($index -notlike '*../AnimeSyncarr/Web/ratings.js*') {throw 'Ratings script absent from index'}
+    $scriptText=(Invoke-WebRequest "$base/AnimeSyncarr/Web/ratings.js").Content
+    if ($scriptText -notlike '*animeSyncarrRateSeason*') {throw 'Script missing'}
     Assert-Status 'web/ConfigurationPage?name=Anime%20Syncarr' 200
     $status=Invoke-TestRequest AnimeSyncarr
     if (!$status.Users.Count -or $status.Live) {throw 'Unexpected defaults'}
@@ -118,13 +122,28 @@ try {
     Assert-Status "AnimeSyncarr/Verify/$($t.Key)" 200
     $null=Invoke-TestRequest AnimeSyncarr/Rate @{Key=$t.Key;Episode=3;Score=7}
     $play=@{ItemId=$eps[1].Id;PositionTicks=0;CanSeek=$true;PlayMethod='DirectPlay'}
+    $webSeason="AnimeSyncarr/Web/Season/$($seasons[0].Id)"
+    $before=Invoke-TestRequest $webSeason
+    if (!$before.Enabled -or $before.Season.Complete -or !$before.Prompts.Episodes -or !$before.Prompts.Seasons) {throw 'Incorrect incomplete season response'}
+    $early=Invoke-WebRequest "$base/AnimeSyncarr/Web/Rate" -Headers $headers -Method Post -ContentType application/json -Body (@{Key=$t.Key; Episode=0;Score=8} | ConvertTo-Json) -SkipHttpErrorCheck
+    if ($early.StatusCode -ne 400) {throw 'Premature rating accepted'}
     $null=Invoke-TestRequest Sessions/Playing $play
+    $now=Invoke-TestRequest 'AnimeSyncarr/Web/Playing'
+    if (!$now.CanFinish -or $now.Targets[0].Episode -ne 2 -or $now.Season.Complete) {throw "Web playback mismatch $($now|ConvertTo-Json -Depth 4)"}
     $play.PositionTicks=[long]($eps[1].RunTimeTicks * 0.86)
     $null=Invoke-TestRequest Sessions/Playing/Progress $play
     $t=(Invoke-TestRequest AnimeSyncarr).Titles[0]
     if (!$t.Finished -or $t.Progress -ne 3) {throw "Live progress failed $($t | ConvertTo-Json)"}
     $null=Invoke-TestRequest Sessions/Playing/Stopped $play
-    $null=Invoke-TestRequest AnimeSyncarr/Rate @{Key=$t.Key;Episode=0;Score=9}
+    if (!(Invoke-TestRequest $webSeason).Season.Complete) {throw 'Web season incomplete'}
+    $null=Invoke-TestRequest AnimeSyncarr/Web/Rate @{Key=$t.Key;Episode=0;Score=9}
+    $null=Invoke-TestRequest AnimeSyncarr/Web/Rate @{Key=$t.Key;Episode=2;Score=6}
+    if ((Invoke-TestRequest AnimeSyncarr).Titles[0].Ratings.'2' -ne 6) {throw 'Episode web score missing'}
+    $null=Invoke-TestRequest AnimeSyncarr/Settings @{User=$login.User.Id;Threshold=85;Live=$false;Prompts=@{Episodes=$false;Seasons=$true;BeforeOutro=$true}}
+    $options=(Invoke-TestRequest $webSeason).Prompts
+    if ($options.Episodes -or !$options.Seasons -or !$options.BeforeOutro) {throw 'Prompt option persistence failed'}
+    $null=Invoke-TestRequest AnimeSyncarr/Settings @{User=$login.User.Id;Threshold=85;Live=$false;Prompts=@{Episodes=$true;Seasons=$true;BeforeOutro=$false}}
+    Write-Output 'PASS ratings client, gap protection, signed-in device, both scores and prompt settings'
     $null=Invoke-TestRequest "AnimeSyncarr/Rescan/$($t.Key)" @{}
     $t=(Invoke-TestRequest AnimeSyncarr).Titles[0]
     if (!$t.Finished -or $t.Progress -ne 3) {throw 'Rescan lost threshold progress'}
@@ -205,11 +224,34 @@ try {
         Write-Output 'PASS Made in Abyss season 2 with a conflicting MAL film ID'
         Write-Output 'PASS selected library, TVDB cross-reference, both provider IDs, watched import and rescan protection'
     }
+    if ($Browser) {
+        # Recreate the synthetic mapping with only E1 missing. Finishing it
+        # during real playback must prompt for the season, even out of order.
+        $null=Invoke-TestRequest "AnimeSyncarr/Remove/$($t.Key)" @{}
+        $null=Invoke-TestRequest AnimeSyncarr/Map @{Season=$seasons[0].Id;First=1;Count=1;Mal=1;Ani=2;Import=$true}
+        $partial=Invoke-TestRequest $webSeason
+        if ($partial.Season.Complete -or $partial.Season.Parts[0].Watched -ne 1) {throw 'Partial mapping exposed season rating'}
+        $null=Invoke-TestRequest "AnimeSyncarr/Remove/$($partial.Season.Parts[0].Key)" @{}
+        $null=Invoke-TestRequest AnimeSyncarr/Map @{Season=$seasons[0].Id;First=1;Count=3;Mal=1;Ani=2;Import=$false}
+        $null=Invoke-RestMethod "$base/UserPlayedItems/$($eps[0].Id)?userId=$($login.User.Id)" -Method Delete -Headers $headers
+        foreach ($i in 1,2) {$null=Invoke-TestRequest "UserPlayedItems/$($eps[$i].Id)?userId=$($login.User.Id)" @{}}
+        if ((Invoke-TestRequest $webSeason).Season.Parts[0].Watched -ne 2) {throw 'Browser fixture missing episodes'}
+        $env:SYNCARR_QA_PASSWORD=$pw
+        try {
+            node "$PSScriptRoot/browser.cjs" $base $seasons[0].Id $eps[0].Id
+            if ($LASTEXITCODE) {throw 'Browser QA failed'}
+            $updated=(Invoke-TestRequest $webSeason).Season.Parts[0]
+            if ($updated.Score -ne 9 -or $updated.Ratings.'1' -ne 7) {throw 'Browser scores missing'}
+        } finally {Remove-Item Env:SYNCARR_QA_PASSWORD}
+    }
     $null=Invoke-TestRequest Users/New @{Name='Viewer';Password=$pw}
     $headers.Authorization=$client
     $limited=Invoke-TestRequest Users/AuthenticateByName @{Username='Viewer';Pw=$pw}
     $headers.Authorization=$client+', Token="'+$limited.AccessToken+'"'
     Assert-Status AnimeSyncarr 403
+    if ((Invoke-TestRequest $webSeason).Enabled -or (Invoke-TestRequest 'AnimeSyncarr/Web/Playing').Enabled) {throw 'Other user could read ratings'}
+    $foreign=Invoke-WebRequest "$base/AnimeSyncarr/Web/Rate" -Headers $headers -Method Post -ContentType application/json -Body (@{Key=$t.Key;Episode=1;Score=2} | ConvertTo-Json) -SkipHttpErrorCheck
+    if ($foreign.StatusCode -ne 403) {throw 'Other user could change scores'}
     Write-Output 'PASS Jellyfin integration'
 } catch {
     Get-Content "$work/out.log" -Tail 5
