@@ -23,7 +23,7 @@ The first release targets **Jellyfin Server 12.4** and .NET 10. Older Jellyfin r
 <details>
 <summary>Manual installation</summary>
 
-Download the plugin ZIP and SHA256SUMS from the [release page](https://github.com/v-Syno/Anime-Syncarr/releases). Verify the ZIP using `Get-FileHash` on Windows or `sha256sum` on Linux. Stop Jellyfin and extract the DLL directly into a new directory named `Anime Syncarr_0.1.3.0` under Jellyfin's plugins folder. Restart Jellyfin. Avoid keeping a second copy of the DLL in a different plugin folder.
+Download the plugin ZIP and SHA256SUMS from the [release page](https://github.com/v-Syno/Anime-Syncarr/releases). Verify the ZIP using `Get-FileHash` on Windows or `sha256sum` on Linux. Stop Jellyfin and extract the DLL directly into a new directory named `Anime Syncarr_0.2.0.0` under Jellyfin's plugins folder. Restart Jellyfin. Avoid keeping a second copy of the DLL in a different plugin folder.
 
 </details>
 
@@ -33,11 +33,33 @@ Download the plugin ZIP and SHA256SUMS from the [release page](https://github.co
 
 1. Select your Jellyfin user. Start with **85%** and choose **Save tracking**. Lower the threshold if the next-episode prompt appears earlier.
 2. Connect one or both services using the instructions below. Linking or disconnecting either account pauses live writes to both services.
-3. Search for a Jellyfin series under **Add a title** and select a season. Enter the first local episode, the full episode count and at least one service ID. Use the numeric ID from each service's anime page. MAL and AniList IDs can differ.
-4. Choose **Include existing Jellyfin watched ticks** to seed the mapping from your library. Otherwise tracking starts with new events. Click **Add mapping**.
+3. In **Library scan**, choose your Anime library. Enable **Automatically check new shows and metadata changes** to keep discovering new titles.
+4. Choose **Import watched ticks for newly mapped seasons** if you want existing Jellyfin watches included. Click **Scan & map**. Keep Live sync off for the initial review.
 5. Use **Verify IDs** to read the linked titles, episode counts and existing progress. This makes a read-only request even while live sync is off. Check the title and account names carefully. A matching count alone cannot identify an anime.
 6. Play a mapped episode past the threshold or mark one watched. Press **Refresh** in **Progress & ratings** to check the result.
 7. Enable **Live sync** and save. This sends queued updates, including imported history and any eligible title scores. Confirm the first result on the service before adding more titles.
+
+## Automatic library scanning
+
+A one-time setup covers both existing shows and future additions. The plugin reads Jellyfin's indexed metadata under the selected tracking user. Select one Jellyfin library. A separate Anime library keeps the search limited to anime. A directory inside a larger TV library is not a separate scan scope.
+
+1. Let Jellyfin finish its normal library scan and metadata refresh. Check **Edit metadata** on a series for AniList, MyAnimeList or TheTVDB external IDs. Installed providers may need to be enabled in that library's settings. If older titles lack IDs, refresh missing metadata first.
+2. Choose **Library scan → Scan & map**. It runs in the background. You can leave the page and return, or use **Check scan** for results. **Review** opens a prefilled manual form for unresolved seasons.
+3. Automatic mode starts a scan after server startup, about one minute after new items or series/season metadata changes settle, and every six hours as a fallback. Change the options and click **Scan & map** to save them. **Stop automatic scans** leaves your mappings and separate Live sync setting in place.
+
+**How matching works**
+
+- Season IDs have priority. Series-level AniList and MyAnimeList IDs apply to season 1 only. A TVDB series ID is paired with its season number using [animap](https://github.com/cplieger/animap). The scanner accepts consecutive one-to-one episode ranges and can map clearly separated parts of a single season.
+- The scanner checks numeric IDs against [AniList's public media catalog](https://docs.anilist.co/reference/object/page) in batches for the matching AniList and MAL IDs and the full episode count. An incomplete local season can qualify. A 12-episode title stays at 12 even if only episode 1 is on disk.
+- Missing IDs, conflicting services, uncertain episode order, duplicate IDs or unconfirmed totals require review. The scanner skips specials, empty seasons and already mapped seasons. No title-name guessing. For manual setup, use **Add a title manually** with the first local episode, full count and numeric service IDs.
+- Existing mappings and ratings stay intact. Removing a mapping excludes that season from future automatic discovery. You can still add it manually. The profile limit is 1,000 mappings.
+- History import applies only to new mappings. For a previously mapped season, use **Rescan watched**. A full import can queue completion with the server's current date. With Live sync enabled, imported watches can update your lists immediately.
+
+**Metadata and privacy**
+
+Discovery is opt-in. Jellyfin downloads the public [animap v2 dataset](https://github.com/cplieger/animap/releases/latest) from GitHub when TVDB matches are needed and caches its index in memory for up to a day. Credit to [animap and its data contributors](https://github.com/cplieger/animap/blob/main/THIRD_PARTY_NOTICES.md). The source database uses [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) and its contents use [DbCL 1.0](https://opendatacommons.org/licenses/dbcl/1-0/). The dataset is downloaded separately and is not bundled with the plugin. Discovery sends public numeric anime IDs to AniList without account credentials, library names, paths or watch history. Live list sync uses your linked accounts separately.
+
+## Connect services
 
 ### AniList
 
@@ -89,7 +111,7 @@ Each mapping associates a range within **one Jellyfin season** with one anime en
 
 For the second mapping, local episode 15 sends progress 3. Each range needs its own service ID. Overlapping ranges and repeated service IDs are rejected. A file tagged by Jellyfin as multiple episodes counts for its entire range once it reaches the threshold. Specials outside the mapped range are ignored.
 
-This release handles numbered TV episodes. It does not automatically match titles, merge several Jellyfin seasons into one service entry, or track standalone movies. If the services group a title differently, use the service whose grouping matches the mapping.
+This release handles numbered TV episodes. It cannot merge several Jellyfin seasons into one service entry or track standalone movies. If the services group a title differently, use the service whose grouping matches the mapping.
 
 ## What happens during playback
 
@@ -125,7 +147,7 @@ After every episode in a mapping is watched, select **Whole title** to submit or
 
 - Only the selected user's mapped episodes are tracked. To switch users, disconnect accounts and remove existing mappings first. Removing a mapping clears its local history and scores. It leaves external entries alone.
 - The server stores a protected profile and its key ring under `AnimeSyncarr` in Jellyfin's data directory. Protect and back up that whole directory together. Anyone with access to both the key ring and profile may be able to recover the tokens. A damaged profile disables tracking to prevent accidental replacement.
-- Credentials are excluded from the dashboard status response. The plugin sends service requests to fixed HTTPS endpoints with redirects disabled. It does not send media files to either service.
+- Credentials are excluded from the dashboard status response. Account requests use fixed HTTPS endpoints with redirects disabled. The public TVDB cross-reference download follows HTTPS redirects only to allowlisted GitHub hosts. It does not send media files to either service.
 - Disconnecting clears the local service credentials and pauses sync. Revoke access in the provider's account settings to invalidate an issued token. Before uninstalling permanently, disconnect both accounts and retain or remove the plugin data directory according to your backup needs.
 
 ## Troubleshooting
@@ -165,6 +187,6 @@ For a Windows integration test, use PowerShell 7 with the unpacked Jellyfin 12.4
 ./QA/Smoke.ps1 -Server 'C:\tools\jellyfin'
 ```
 
-The test starts a temporary loopback-only server, creates disposable users and three synthetic episodes, checks permissions, imports history, marks an episode watched and simulates playback at 86%. It checks unmapped tick detection, rescan recovery, completion and both rating types. The offline worker test sends a manual watched event through the background service and verifies both outgoing requests with simulated API responses. It stops the process and prints the temporary data path for inspection. The optional `-Catalog` switch installs the published release and compares its DLL to the local release build before restarting the test server. Use it with the exact packaged build.
+The test starts a temporary loopback-only server, creates disposable users and three synthetic episodes, checks permissions, imports history, marks an episode watched and simulates playback at 86%. It checks unmapped tick detection, rescan recovery, completion and both rating types. The offline worker test sends a manual watched event through the background service and verifies both outgoing requests with simulated API responses. It stops the process and prints the temporary data path for inspection. The optional `-Discovery` switch also adds a synthetic show with a public TVDB ID, waits for automatic discovery, and checks both service IDs, full episode count, watch import and protection against duplicates. It requires access to GitHub and AniList. The optional `-Catalog` switch installs the published release and compares its DLL to the local release build before restarting the test server. Use it with the exact packaged build.
 
 For API details see the [AniList mutation reference](https://docs.anilist.co/reference/mutation) and [MyAnimeList API v2](https://myanimelist.net/apiconfig/references/api/v2).

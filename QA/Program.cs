@@ -164,6 +164,40 @@ try
         JsonNode.Parse(fixture.Requests[3].Body)!["variables"]!["progress"]!.GetValue<int>() == 2, "watched tick produces MAL and AniList writes");
 }
 finally { workerDir.Delete(true); }
+var discovery = new SeasonInfo(Guid.NewGuid(), "Discovery fixture", 1, 444, 501, 601, 1, 6);
+var dataset = """
+{"version":2,"anime":[
+  {"anidb_id":101,"tvdb_id":444,"last":{"regular":12},"episodes":[{"kind":"regular","start":1,"end":12,"tvdb":[{"season":1,"episode":1}]}]},
+  {"anidb_id":102,"tvdb_id":444,"last":{"regular":10},"episodes":[{"kind":"regular","start":1,"end":10,"tvdb":[{"season":1,"episode":13}]}]},
+  {"anidb_id":103,"tvdb_id":444,"last":{"regular":5},"episodes":[{"kind":"regular","start":1,"end":5,"tvdb":[{"season":2,"episode":1,"default":true}]}]}
+],"entries":[
+  {"anilist_id":501,"ids":{"mal":[601]},"parts":[{"anidb_id":101,"kind":"regular"}]},
+  {"anilist_id":502,"ids":{"mal":[602]},"parts":[{"anidb_id":102,"kind":"regular"}]},
+  {"anilist_id":503,"ids":{"mal":[603]},"parts":[{"anidb_id":103,"kind":"regular"}]}
+]}
+""";
+var idx = TvIndex.Parse(Encoding.UTF8.GetBytes(dataset));
+var options = Matcher.Suggest(discovery, idx);
+var refs = new List<AnimeRef> { new(501, 601, 12), new(502, 602, 10) };
+var matched = Matcher.Confirm(discovery, options, refs, true);
+Test(matched.Count == 2 && matched[1].First == 13 && matched[1].Mal == 602, "TVDB split season with consecutive ranges");
+Test(Matcher.Suggest(discovery with { Ani = 999 }, idx).Count == 0, "conflicting provider IDs need review");
+Test(Matcher.Suggest(discovery with { Number = 2, Ani = 0, Mal = 0 }, idx).Count == 0, "default TVDB guesses ignored");
+Test(Matcher.Suggest(discovery with { Number = 0 }, idx).Count == 0, "specials excluded");
+Test(Matcher.Confirm(discovery, options, [new(501,601,11),refs[1]], true).Count == 0, "reject count discrepancies");
+Test(Matcher.Confirm(discovery, options, [refs[0]], true).Count == 0, "no partial split mapping");
+var direct = Matcher.Suggest(discovery with { Tvdb = 0, Ani = 0 }, idx);
+Test(Matcher.Confirm(discovery, direct, refs, true).Single().Count == 12, "MAL only fills both IDs and full count on incomplete library");
+Test(Matcher.Confirm(discovery with { Max = 13 }, direct, refs, true).Count == 0, "extra local episodes need review");
+Test(Matcher.Confirm(discovery, direct, [refs[0],new(504,601,12)], true).Count == 0, "ambiguous MAL cross-reference blocked");
+if (args.Contains("--check-catalog"))
+{
+    var published = TvIndex.Parse(File.ReadAllBytes("animap.json"));
+    Test(published.Find(389597,1).Single().Anime == new AnimeRef(151807,52299,12), "published TVDB index");
+    using var liveCatalog = new DiscoveryCatalog();
+    var lookup = await liveCatalog.Resolve([new(0,52299),new(16498,0)], default);
+    Test(lookup.Contains(new(151807,52299,12)) && lookup.Contains(new(16498,16498,25)), "anonymous AniList batch queries by both ID types");
+}
 Console.WriteLine($"{passed} checks passed");
 
 public class EventSourceStub : DispatchProxy

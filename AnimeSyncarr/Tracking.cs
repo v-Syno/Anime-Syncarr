@@ -11,6 +11,8 @@ public sealed record Profile
     public bool Live { get; init; }
     public Account? Mal { get; init; }
     public Account? Ani { get; init; }
+    public ScanOptions? Scan { get; init; }
+    public HashSet<Guid> Excluded { get; init; } = [];
     public List<Title> Titles { get; init; } = [];
 }
 

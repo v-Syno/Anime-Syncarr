@@ -63,7 +63,22 @@
 </details>
 </section>
 <section>
-<h2>Add a title</h2>
+<h2>Library scan</h2>
+<p>Choose your Anime library to match existing shows by AniList, MyAnimeList and TVDB IDs. Existing mappings stay unchanged. Uncertain seasons go to review.</p>
+<form id="as-discover">
+<label>Jellyfin library<select id="as-library" required></select></label>
+<label class="as-check"><input type="checkbox" id="as-auto">Automatically check new shows and metadata changes</label>
+<label class="as-check"><input type="checkbox" id="as-history">Import watched ticks for newly mapped seasons</label>
+<small>With live sync on, imported progress can update both lists. Scans query AniList with numeric IDs and download the <a href="https://github.com/cplieger/animap" target="_blank" rel="noopener noreferrer">animap catalog</a> for TVDB matches.</small>
+<div class="as-row"><button id="as-scan">Scan &amp; map</button>
+<button id="as-stop" type="button" class="secondary">Stop automatic scans</button>
+<button id="as-check" type="button" class="secondary">Check scan</button></div>
+</form>
+<p id="as-report" aria-live="polite"></p>
+<div id="as-review"></div>
+</section>
+<section>
+<h2>Add a title manually</h2>
 <p id="as-next"></p>
 <div id="as-tick" aria-live="polite"></div>
 <form class="as-row" id="as-find"><label>Series in your Jellyfin library<input id="as-query" required maxlength="120"></label><button>Find seasons</button></form>
@@ -96,6 +111,8 @@ const hints={
     threshold:'Enter a watched percentage from 1 to 100.',
     boundUser:'Disconnect your accounts and remove existing mappings before changing users.',
     changedUser:'The tracking user changed. Refresh and authorize again.',
+    scope:'Choose a library the tracked Jellyfin user can access.',
+    busy:'A scan is already running. Check the scan results in a moment.',
     missingSeason:'Jellyfin could not find this season for the selected user. Check library access and the mapping.',
     duplicateMap:'Check for overlapping episodes or duplicate service IDs. The limit is 1,000 mappings.',
     storage:'Cannot read the saved profile. Check Jellyfin’s data directory and restore the profile and keys together.',
@@ -210,7 +227,7 @@ function draw(t){
         check(score.value,'Choose a score from 1 to 10.');
         await save('/Rate',{Key:t.key,Episode:+which.value,Score:+score.value},+which.value?'Episode rating saved locally.':'Title rating saved.');
     }),button('Verify IDs',async()=>say((await api('/Verify/'+t.key)).join(' / ')),'secondary'),button('Retry',()=>save('/Retry/'+t.key,{},'Retry requested.'),'secondary'),button('Remove',async()=>{
-        if(window.confirm('Remove this mapping and local ratings? Remote entries will stay unchanged.'))await save('/Remove/'+t.key,{},'Mapping removed.');
+        if(window.confirm('Remove this mapping and local ratings? Future scans will skip this season. Remote entries will stay unchanged.'))await save('/Remove/'+t.key,{},'Mapping removed.');
     },'secondary'));
     row.append(button('Rescan watched',async()=>{
         if(window.confirm('Import existing Jellyfin watched ticks for this mapping and recheck remote progress? Live sync will send any advances.')) {
@@ -223,7 +240,66 @@ let savedUser='';
 function requireProfile(){
     check(savedUser && savedUser===el('user').value,hints.user);
 }
-async function load(){
+let scanPoll;
+async function discovery(reset=false){
+    clearTimeout(scanPoll);
+    if(!savedUser){
+        el('library').replaceChildren(new Option('Save a tracking user first',''));
+        el('scan').disabled=true;
+        el('report').textContent='';
+        el('review').replaceChildren();
+        return;
+    }
+    const d=normalize(await api('/Discovery')), cfg=d.options, report=d.report;
+    if(reset){
+        el('library').replaceChildren(new Option('Choose a library',''),...d.libraries.map(f=>new Option(f.name,f.id)));
+        el('library').value=cfg?.library||d.libraries.find(f=>f.name.trim().toLowerCase()==='anime')?.id||'';
+        el('auto').checked=!!cfg?.automatic;
+        el('history').checked=!!cfg?.import;
+    }
+    el('scan').disabled=!!report?.busy;
+    el('stop').disabled=!cfg;
+    el('report').textContent=(cfg?.automatic?'Automatic scans on · ':'Automatic scans off · ')+(report?.message||'Ready to scan');
+    const review=el('review');
+    review.replaceChildren();
+    if(report?.review?.length){
+        const box=node('details');
+        box.append(node('summary','Review '+report.review.length+' seasons'));
+        for(const entry of report.review){
+            const row=node('div',null,'as-row');
+            row.append(node('small',entry.name+' · '+entry.reason),button('Review',()=>{
+                requireProfile();
+                el('map').reset();
+                el('season').replaceChildren(new Option(entry.name,entry.season));
+                el('ani').value=entry.ani||'';el('mal').value=entry.mal||'';
+                el('map').hidden=false;
+                el('count').focus();
+                say('Verify both IDs and the full count before adding this mapping.');
+            },'secondary'));
+            box.append(row);
+        }
+        review.append(box);
+    }
+    if(report?.busy)scanPoll=setTimeout(()=>run(()=>discovery(false)),3000);
+    else if(report && !reset)await load(false);
+}
+bind('discover',async()=>{
+    requireProfile();
+    const library=el('library').value;
+    check(library,'Choose a library to scan.');
+    if(el('history').checked&&!window.confirm('Import watched ticks into new mappings? Live sync can send this history to connected services.'))return;
+    await api('/Discovery',{User:savedUser,Library:library,Automatic:el('auto').checked,Import:el('history').checked});
+    await discovery(true);
+    say('Library scan requested. You can leave this page.');
+});
+bind('check',()=>discovery(true),'click');
+bind('stop',async()=>{
+    requireProfile();
+    await api('/Discovery',{User:savedUser,Library:'00000000-0000-0000-0000-000000000000',Automatic:false,Import:false});
+    await discovery(true);
+    say('Library scans disabled. Existing mappings remain active.');
+},'click');
+async function load(withDiscovery=true){
     const s=normalize(await api());
     check(!s.unavailable,'Storage unavailable. Restore the Anime Syncarr profile and keys, then restart Jellyfin.');
     el('mode').textContent=s.live?'Live sync enabled':'Local tracking only · remote writes paused';
@@ -238,12 +314,13 @@ async function load(){
     el('ani-label').textContent='AniList · '+(s.ani||'Disconnected');
     el('mal-label').textContent='MyAnimeList · '+(s.mal||'Disconnected');
     el('next').textContent=!savedUser?'Save a tracking user first.':!s.titles.length?
-        'No seasons mapped yet. Only mapped episodes sync. Find a series below, add the season and include existing watched ticks.':
+        'No seasons mapped yet. Scan your library above or add a season here.':
         !s.live?'Remote writes are paused. Enable Live sync and save tracking after verifying your IDs.':
         'Tracking '+s.titles.length+' mapping(s). Each season needs a matching range and service IDs.';
     drawTick(s);
     el('list').replaceChildren(...s.titles.map(draw));
-    if(!s.titles.length)el('list').append(node('p','Find a season above to start tracking.'));
+    if(!s.titles.length)el('list').append(node('p','Scan your library or add a season above to start tracking.'));
+    if(withDiscovery)await discovery(true);
 }
 async function save(path,body,msg){await api(path,body);await load();say(msg)}
 bind('settings',async()=>{
@@ -314,7 +391,7 @@ bind('mal-link',async()=>{
 });
 for(const service of ['ani','mal'])bind(service+'-off',()=>save('/Disconnect/'+service,{},'Disconnected. Live sync paused.'),'click');
 page.addEventListener('pageshow',()=>run(load));
-page.addEventListener('pagehide',()=>{pending=null;el('token').value='';el('url').value=''});
+page.addEventListener('pagehide',()=>{clearTimeout(scanPoll);pending=null;el('token').value='';el('url').value=''});
 })();
 </script>
 </div>

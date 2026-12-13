@@ -26,13 +26,14 @@ const api = {
         if (options.type === 'POST') sent.push([options.url, JSON.parse(options.data)]);
         if (failure) throw failure;
         if (options.url.endsWith('/Settings')) profile = JSON.parse(options.data).User;
+        if(options.url.endsWith('/Discovery')) return {Libraries:[{Id:'lib',Name:'Anime'}]};
         return {User:profile,Users: [{Id:userId,Name:'Admin'}], Titles: [], Threshold: 85};
     }
 };
 runInNewContext(html.split('<script type="text/javascript">')[1].split('</script>')[0], {
     window: {open: url => opened.push(new URL(url))},
     document: {querySelector: () => page, createElement: () => ({})},
-    Option: class {}, ApiClient: api, URL, URLSearchParams, crypto
+    Option: class {}, ApiClient: api, URL, URLSearchParams, crypto, clearTimeout, setTimeout
 });
 async function submit(id) {
     field(id).submit({preventDefault() {}});
@@ -49,6 +50,11 @@ await submit('settings');
 assert.deepEqual(sent.pop(),['AnimeSyncarr/Settings',{User:userId,Threshold:85,Live:false}]);
 assert.equal(field('live').disabled,true);
 assert.match(notices.textContent,/Tracking saved/);
+assert.equal(field('library').value,'lib');
+field('auto').checked=true;
+field('history').checked=false;
+await submit('discover');
+assert.deepEqual(sent.pop(),['AnimeSyncarr/Discovery',{User:userId,Library:'lib',Automatic:true,Import:false}]);
 field('aid').value = ' 12345 ';
 await submit('ani-start');
 assert.equal(opened.pop().href,'https://anilist.co/api/v2/oauth/authorize?client_id=12345&response_type=token');

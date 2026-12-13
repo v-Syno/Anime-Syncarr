@@ -1,8 +1,8 @@
 # Runs a fresh local-only Jellyfin instance from an unpacked Windows build.
-param([Parameter(Mandatory)][string]$Server, [switch]$Catalog)
+param([Parameter(Mandatory)][string]$Server, [switch]$Catalog, [switch]$Discovery)
 $ErrorActionPreference = 'Stop'
 $work = Join-Path ([IO.Path]::GetTempPath()) ("AnimeSyncarr-QA-" + [guid]::NewGuid().ToString("N"))
-$plugin = Join-Path $work 'plugins/AnimeSyncarr_0.1.3.0'
+$plugin = Join-Path $work 'plugins/AnimeSyncarr_0.2.0.0'
 New-Item -ItemType Directory -Path "$work/config" | Out-Null
 if (!$Catalog) {
     New-Item -ItemType Directory -Path $plugin | Out-Null
@@ -130,6 +130,59 @@ try {
     if (!$t.Finished -or $t.Progress -ne 3) {throw 'Rescan lost threshold progress'}
     if ($t.Score -ne 9 -or $t.Ratings.'3' -ne 7) {throw 'Score mismatch'}
     Write-Output 'PASS history import, manual tick, gap, live playback, finish and both ratings'
+    if ($Discovery) {
+        $disc=Invoke-TestRequest 'AnimeSyncarr/Discovery'
+        $lib=($disc.Libraries | Where-Object Name -eq Test).Id
+        if (!$lib) {throw 'Test library missing from discovery list'}
+        $scan=@{User=$login.User.Id;Library=$lib;Automatic=$true;Import=$true}
+        $null=Invoke-TestRequest 'AnimeSyncarr/Discovery' $scan
+        function Wait-Scan {
+            for ($n=0;$n -lt 90;$n++) {
+                Start-Sleep -Seconds 1
+                $report=(Invoke-TestRequest 'AnimeSyncarr/Discovery').Report
+                if ($report -and !$report.Busy) {return $report}
+            }
+            throw 'Discovery timed out'
+        }
+        $report=Wait-Scan
+        Write-Output $report.Message
+        if ((Invoke-TestRequest AnimeSyncarr).Titles.Count -ne 1) {throw 'Existing mapping changed'}
+        $extra=Join-Path $work 'shows/Discovery Test/Season 01'
+        New-Item -ItemType Directory -Path $extra | Out-Null
+        Copy-Item "$seasonDir/Syncarr Test S01E01.mkv" "$extra/Discovery Test S01E01.mkv"
+        $null=Invoke-TestRequest Library/Refresh @{}
+        for ($n=0;$n -lt 30;$n++) {
+            Start-Sleep -Seconds 1
+            $shows=(Invoke-TestRequest 'Items?Recursive=true&IncludeItemTypes=Series&Fields=ProviderIds').Items
+            $show=$shows | Where-Object Name -eq 'Discovery Test'
+            $episode=(Invoke-TestRequest 'Items?Recursive=true&IncludeItemTypes=Episode').Items | Where-Object SeriesName -eq 'Discovery Test'
+            if ($show -and $episode) {break}
+        }
+        if (!$show -or !$episode) {throw 'Discovery sample not indexed'}
+        $null=Invoke-TestRequest "UserPlayedItems/$($episode.Id)?userId=$($login.User.Id)" @{}
+        $details=Invoke-TestRequest "Items/$($show.Id)?userId=$($login.User.Id)"
+        $details | Add-Member -Force -NotePropertyName ProviderIds -NotePropertyValue @{Tvdb='389597'}
+        $null=Invoke-TestRequest "Items/$($show.Id)" $details
+        # No manual scan request here. Wait for the library event and debounce period.
+        for ($n=0;$n -lt 115;$n++) {
+            Start-Sleep -Seconds 1
+            $state=Invoke-TestRequest 'AnimeSyncarr/Discovery'
+            if (!$state.Report.Busy -and $state.Report.Message -like '*2 regular seasons*') {break}
+        }
+        if ($n -eq 115) {throw "Automatic scan did not finish. $($state.Report.Message)"}
+        $report=$state.Report
+        Write-Output ($report|ConvertTo-Json -Depth 5 -Compress)
+        $matchesFound=(Invoke-TestRequest AnimeSyncarr).Titles | Where-Object Ani -eq 151807
+        if ($matchesFound.Mal -ne 52299 -or $matchesFound.Progress -ne 1 -or $matchesFound.Count -ne 12) {throw 'Provider match or watched import failed'}
+        $null=Invoke-TestRequest 'AnimeSyncarr/Discovery' $scan
+        $report=Wait-Scan
+        if ((Invoke-TestRequest AnimeSyncarr).Titles.Count -ne 2) {throw 'Duplicate mapping added'}
+        $null=Invoke-TestRequest "AnimeSyncarr/Remove/$($matchesFound.Key)" @{}
+        $null=Invoke-TestRequest 'AnimeSyncarr/Discovery' $scan
+        $report=Wait-Scan
+        if ((Invoke-TestRequest AnimeSyncarr).Titles.Count -ne 1) {throw 'Deleted mapping restored'}
+        Write-Output 'PASS selected library, TVDB cross-reference, both provider IDs, watched import and rescan protection'
+    }
     $null=Invoke-TestRequest Users/New @{Name='Viewer';Password=$pw}
     $headers.Authorization=$client
     $limited=Invoke-TestRequest Users/AuthenticateByName @{Username='Viewer';Pw=$pw}

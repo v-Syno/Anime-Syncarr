@@ -19,7 +19,7 @@ public record Login(string? Token, string? Client, string? Code, string? Verifie
 [Route("AnimeSyncarr")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers services, IUserManager users,
-    ILibraryManager library, IUserDataManager data) : ControllerBase
+    ILibraryManager library, IUserDataManager data, LibraryScanner scanner) : ControllerBase
 {
     private ObjectResult Failure(int status, string reason) => StatusCode(status, new { AnimeSyncarrError = reason });
 
@@ -73,6 +73,35 @@ public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers
         return d.Message ?? "Waiting for progress";
     }
 
+    [HttpGet("Discovery")]
+    public IActionResult Discovery()
+    {
+        var p = vault.Current;
+        return Ok(new
+        {
+            Options = p.Scan,
+            Libraries = scanner.Libraries(p.User).Select(f => new { f.Id, f.Name }),
+            Report = scanner.Report(p)
+        });
+    }
+
+    [HttpPost("Discovery")]
+    public Task<IActionResult> Discover(ScanOptions options, CancellationToken ct) => Locked(() =>
+    {
+        var p = vault.Current;
+        if (p.User == Guid.Empty || options.User != p.User) return Failure(409, "user");
+        if (options.Library == Guid.Empty)
+        {
+            vault.Edit(x => x with { Scan = null });
+            return Ok();
+        }
+        if (!scanner.Libraries(p.User).Any(f => f.Id == options.Library)) return Failure(400, "scope");
+        if (scanner.Report(p)?.Busy == true) return Failure(409, "busy");
+        vault.Edit(x => x with { Scan = options });
+        scanner.Queue(options);
+        return Ok();
+    }, ct);
+
     [HttpGet("Search")]
     public IActionResult Search([FromQuery] string q)
     {
@@ -99,7 +128,12 @@ public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers
             return Failure(409, "boundUser");
         // Save the local profile even when a client asks for live sync before linking.
         bool live = request.Live && (p.Mal != null || p.Ani != null);
-        vault.Edit(x => x with { User = request.User, Threshold = request.Threshold, Live = live });
+        vault.Edit(x => x with
+        {
+            User = request.User, Threshold = request.Threshold, Live = live,
+            Scan = x.User == request.User ? x.Scan : null,
+            Excluded = x.User == request.User ? x.Excluded : []
+        });
         return Ok(new { Live = live });
     }, ct);
 
@@ -192,7 +226,14 @@ public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers
 
     [HttpPost("Remove/{key:guid}")]
     public Task<IActionResult> Remove(Guid key, CancellationToken ct) => Locked(() =>
-        vault.Edit(p => p.Titles.RemoveAll(t => t.Key == key) > 0 ? p : null) ? Ok() : NotFound(), ct);
+        vault.Edit(p =>
+        {
+            var title = p.Titles.Find(t => t.Key == key);
+            if (title == null) return null;
+            p.Excluded.Add(title.Season);
+            p.Titles.Remove(title);
+            return p;
+        }) ? Ok() : NotFound(), ct);
 
     [HttpPost("Retry/{key:guid}")]
     public Task<IActionResult> Retry(Guid key, CancellationToken ct) => Locked(() =>

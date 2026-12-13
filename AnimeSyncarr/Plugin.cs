@@ -37,6 +37,9 @@ public sealed class Registration : IPluginServiceRegistrator
         }));
         services.AddSingleton<SyncLock>();
         services.AddHostedService<Tracker>();
+        services.AddSingleton(_ => new DiscoveryCatalog());
+        services.AddSingleton<LibraryScanner>();
+        services.AddHostedService(sp => sp.GetRequiredService<LibraryScanner>());
     }
 }
 
