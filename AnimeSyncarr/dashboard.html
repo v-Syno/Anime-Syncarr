@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Anime Syncarr</title></head>
+<body>
+<div id="animeSyncarr" data-role="page" class="page type-interior pluginConfigurationPage">
+<style>
+#animeSyncarr .as-wrap{max-width:56rem;margin:auto;padding:1rem 4% 6rem}
+#animeSyncarr section,#animeSyncarr article{padding:1rem 0;border-bottom:1px solid #8885}
+#animeSyncarr .as-row{display:flex;gap:.8rem;align-items:end;flex-wrap:wrap;margin:.8rem 0}
+#animeSyncarr label{display:flex;flex-direction:column;gap:.4rem;font-size:.94em;flex:1;min-width:8rem}
+#animeSyncarr .as-check{display:flex;flex-direction:row;align-items:center;min-height:2.6rem}
+#animeSyncarr input:not([type=checkbox]),#animeSyncarr select,#animeSyncarr button{font:inherit;border-radius:.4rem;padding:.7rem;min-width:0;border:1px solid #8888;color:inherit;background:#85858519}
+#animeSyncarr option{background:#202328;color:white}
+#animeSyncarr button{cursor:pointer;background:#008b86;color:white;border:0}
+#animeSyncarr button:hover{background:#036a68}
+#animeSyncarr button.secondary{background:#6666;color:inherit}
+#animeSyncarr small,#animeSyncarr p{opacity:.84;line-height:1.5;overflow-wrap:anywhere}
+#animeSyncarr summary{cursor:pointer;padding:.7rem 0}
+#animeSyncarr h2,#animeSyncarr h3{margin:.3rem 0}
+#animeSyncarr output{position:sticky;top:5rem;z-index:1;display:block;background:#15464b;color:white;padding:.7rem;border-radius:.4rem}
+#animeSyncarr output:empty{display:none}
+#animeSyncarr progress{width:100%;accent-color:#19c4b8}
+#animeSyncarr a{color:#22bfb5}
+</style>
+<div data-role="content"><div class="content-primary"><div class="as-wrap">
+<h1>Anime Syncarr</h1>
+<output aria-live="polite"></output>
+<section>
+<h2>Tracking</h2>
+<p id="as-mode"></p>
+<form id="as-settings" class="as-row">
+<label>Jellyfin user<select id="as-user" required></select></label>
+<label>Watched at (%)<input id="as-threshold" type="number" min="1" max="100" required></label>
+<label class="as-check"><input id="as-live" type="checkbox">Live sync</label>
+<button>Save tracking</button>
+</form>
+<small>Save a user first. Turning on live sync sends queued progress and title ratings to connected accounts.</small>
+</section>
+<section>
+<h2>Accounts</h2>
+<p>Connecting or disconnecting pauses live sync. Check the account names before enabling it again.</p>
+<details><summary id="as-ani-label">AniList</summary>
+<p>Register an <a href="https://anilist.co/settings/developer" target="_blank" rel="noopener noreferrer">AniList client</a> with redirect URL <code>https://anilist.co/api/v2/oauth/pin</code>.</p>
+<form class="as-row" id="as-ani-start"><label>Client ID<input id="as-aid" pattern="[0-9]+" required></label><button>Authorize AniList</button></form>
+<form class="as-row" id="as-ani-link" autocomplete="off"><label>Access token from AniList<input id="as-token" type="password" required autocomplete="off"></label><button>Connect</button>
+<button type="button" class="secondary" id="as-ani-off">Disconnect</button></form>
+</details>
+<details><summary id="as-mal-label">MyAnimeList</summary>
+<p>Register a public client of type Other in <a href="https://myanimelist.net/apiconfig" target="_blank" rel="noopener noreferrer">MAL API settings</a>. Set the redirect URI to <code>http://127.0.0.1:48539/callback</code>. After authorizing, the browser may show a connection error. Copy the full callback URL from its address bar.</p>
+<form class="as-row" id="as-mal-start"><label>Client ID<input id="as-mid" pattern="[A-Za-z0-9_-]+" required></label><button>Authorize MAL</button></form>
+<form class="as-row" id="as-mal-link" autocomplete="off"><label>Callback URL<input id="as-url" type="password" required autocomplete="off"></label><button>Connect</button>
+<button type="button" class="secondary" id="as-mal-off">Disconnect</button></form>
+</details>
+</section>
+<section>
+<h2>Add a title</h2>
+<form class="as-row" id="as-find"><label>Series in your Jellyfin library<input id="as-query" required maxlength="120"></label><button>Find seasons</button></form>
+<form id="as-map" hidden>
+<label>Jellyfin season<select id="as-season" required></select></label>
+<p>Use IDs from the anime page URLs. Leave unused services blank. Set the full number of episodes listed by the service, even if your library is incomplete.</p>
+<div class="as-row">
+<label>First local episode<input id="as-first" type="number" required value="1" min="1" max="100000"></label>
+<label>Full episode count<input id="as-count" type="number" required min="1" max="5000"></label>
+<label>MAL ID<input id="as-mal" type="number" min="1" max="2147483647"></label>
+<label>AniList ID<input id="as-ani" type="number" min="1" max="2147483647"></label>
+</div>
+<div class="as-row"><label class="as-check"><input type="checkbox" id="as-import">Include existing Jellyfin watched ticks</label><button>Add mapping</button></div>
+</form>
+</section>
+<section>
+<div class="as-row"><h2>Progress &amp; ratings</h2><button class="secondary" id="as-refresh">Refresh</button></div>
+<small>Episode scores stay here. Once every episode is watched, rate the whole title to sync your score.</small>
+<div id="as-list"></div>
+</section>
+</div></div></div>
+<script type="text/javascript">
+(function(){
+'use strict';
+const page=document.querySelector('#animeSyncarr'), el=id=>page.querySelector('#as-'+id);
+const say=text=>page.querySelector('output').textContent=text;
+const bind=(id,fn,event='submit')=>el(id).addEventListener(event,e=>{e.preventDefault();run(fn)});
+const run=async fn=>{
+    try{await fn()}catch(e){say(e instanceof Error && e.name==='InputError'?e.message:'Request failed. Check administrator access, account details and mapping values.')}
+};
+function check(ok,message){if(!ok){const e=new Error(message);e.name='InputError';throw e}}
+function api(path='',body){
+    const options={url:ApiClient.getUrl('AnimeSyncarr'+path),type:body?'POST':'GET'};
+    if(body){options.data=JSON.stringify(body);options.contentType='application/json'}
+    else options.dataType='json';
+    return ApiClient.ajax(options);
+}
+function normalize(v){
+    if(Array.isArray(v))return v.map(normalize);
+    if(v && typeof v==='object')return Object.fromEntries(Object.entries(v).map(([k,x])=>[k[0].toLowerCase()+k.slice(1),normalize(x)]));
+    return v;
+}
+function node(tag,text,cls){
+    const n=document.createElement(tag);
+    if(text)n.textContent=text;
+    if(cls)n.className=cls;
+    return n;
+}
+function button(text,fn,cls){
+    const b=node('button',text,cls);b.type='button';b.onclick=()=>run(fn);return b;
+}
+function draw(t){
+    const card=node('article'), end=t.first+t.count-1;
+    card.append(node('h3',t.name+' · E'+t.first+'–'+end));
+    const bar=node('progress');bar.max=t.count;bar.value=t.seen.length;card.append(bar);
+    const seen=new Set(t.seen);
+    const missing=Array.from({length:t.count},(_,i)=>i+1).filter(i=>!seen.has(i));
+    card.append(node('p',t.seen.length+' / '+t.count+' watched · '+(t.finished?'Completed '+t.finished:
+        'Progress '+t.progress+' · Missing '+missing.slice(0,12).map(n=>'E'+(n+t.first-1)).join(', ')+(missing.length>12?' …':''))));
+    const state=[];
+    if(t.mal)state.push('MAL #'+t.mal+' · '+t.malState);
+    if(t.ani)state.push('AniList #'+t.ani+' · '+t.aniState);
+    card.append(node('small',state.join('  /  ')));
+    const row=node('div',null,'as-row'), which=node('select'), score=node('select');
+    which.setAttribute('aria-label','Rating target');score.setAttribute('aria-label','Score');
+    if(t.finished)which.add(new Option('Whole title'+(t.score?' · '+t.score+'/10':''),'0'));
+    for(let i=1;i<=t.count;i++)which.add(new Option('E'+(i+t.first-1)+(t.ratings[i]?' · '+t.ratings[i]+'/10':''),String(i)));
+    score.add(new Option('Score',''));
+    for(let i=1;i<=10;i++)score.add(new Option(i+'/10',String(i)));
+    which.onchange=()=>{score.value=String((+which.value?t.ratings[which.value]:t.score)||'')};which.onchange();
+    row.append(which,score,button('Rate',async()=>{
+        check(score.value,'Choose a score from 1 to 10.');
+        await save('/Rate',{Key:t.key,Episode:+which.value,Score:+score.value},+which.value?'Episode rating saved locally.':'Title rating saved.');
+    }),button('Verify IDs',async()=>say((await api('/Verify/'+t.key)).join(' / ')),'secondary'),button('Retry',()=>save('/Retry/'+t.key,{},'Retry requested.'),'secondary'),button('Remove',async()=>{
+        if(window.confirm('Remove this mapping and local ratings? Remote entries will stay unchanged.'))await save('/Remove/'+t.key,{},'Mapping removed.');
+    },'secondary'));
+    card.append(row);return card;
+}
+async function load(){
+    const s=normalize(await api());
+    check(!s.unavailable,'Storage unavailable. Restore the Anime Syncarr profile and keys, then restart Jellyfin.');
+    el('mode').textContent=s.live?'Live sync enabled':'Local tracking only · remote writes paused';
+    el('user').replaceChildren(new Option('Select user',''),...s.users.map(u=>new Option(u.name,u.id)));
+    el('user').value=s.user||'';el('threshold').value=s.threshold;el('live').checked=s.live;
+    el('ani-label').textContent='AniList · '+(s.ani||'Disconnected');
+    el('mal-label').textContent='MyAnimeList · '+(s.mal||'Disconnected');
+    el('list').replaceChildren(...s.titles.map(draw));
+    if(!s.titles.length)el('list').append(node('p','Find a season above to start tracking.'));
+}
+async function save(path,body,msg){await api(path,body);await load();say(msg)}
+bind('settings',()=>save('/Settings',{User:el('user').value,Threshold:+el('threshold').value,Live:el('live').checked},'Tracking saved.'));
+bind('refresh',async()=>{await load();say('Updated.')},'click');
+bind('find',async()=>{
+    const rows=normalize(await api('/Search?q='+encodeURIComponent(el('query').value)));
+    el('map').reset();el('season').replaceChildren(...rows.map(s=>new Option(s.name,s.id)));
+    el('map').hidden=!rows.length;say(rows.length?'':'No seasons found.');
+});
+bind('map',async()=>{
+    check(el('mal').value||el('ani').value,'Enter a service ID.');
+    await save('/Map',{Season:el('season').value,First:+el('first').value,Count:+el('count').value,Mal:+el('mal').value,Ani:+el('ani').value,Import:el('import').checked},'Mapping saved.');
+    el('map').hidden=true;
+});
+function openAuth(url,args){window.open(url+'?'+new URLSearchParams(args),'_blank','noopener,noreferrer')}
+bind('ani-start',()=>openAuth('https://anilist.co/api/v2/oauth/authorize',{client_id:el('aid').value,response_type:'token'}));
+bind('ani-link',async()=>{
+    const Token=el('token').value.trim();el('token').value='';
+    await save('/Connect/ani',{Token},'AniList linked. Review the account and enable live sync when ready.');
+});
+const random=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
+let pending;
+const redirect='http://127.0.0.1:48539/callback';
+bind('mal-start',()=>{
+    pending={client:el('mid').value,state:random(),verifier:random(),expires:Date.now()+600000};
+    openAuth('https://myanimelist.net/v1/oauth2/authorize',{client_id:pending.client,response_type:'code',redirect_uri:redirect,code_challenge_method:'plain',code_challenge:pending.verifier,state:pending.state});
+});
+bind('mal-link',async()=>{
+    const raw=el('url').value.trim();el('url').value='';
+    check(raw.startsWith(redirect+'?'),'Paste the complete callback URL.');
+    const params=new URL(raw).searchParams;
+    check(pending&&pending.expires>Date.now()&&params.get('state')===pending.state&&params.get('code'),'Authorization expired or mismatched. Start again.');
+    const creds={Client:pending.client,Verifier:pending.verifier,Code:params.get('code')};pending=null;
+    await save('/Connect/mal',creds,'MAL linked. Review the account and enable live sync when ready.');
+});
+for(const service of ['ani','mal'])bind(service+'-off',()=>save('/Disconnect/'+service,{},'Disconnected. Live sync paused.'),'click');
+page.addEventListener('pageshow',()=>run(load));
+page.addEventListener('pagehide',()=>{pending=null;el('token').value='';el('url').value=''});
+})();
+</script>
+</div>
+</body>
+</html>

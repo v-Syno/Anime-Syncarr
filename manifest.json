@@ -1,0 +1,20 @@
+[
+  {
+    "guid": "2dbaf87a-19a9-499d-a18a-31faee35a277",
+    "name": "Anime Syncarr",
+    "overview": "Sync anime progress and ratings to MyAnimeList and AniList.",
+    "description": "Track episodes during playback, after skipped credits or when marked watched. Map split seasons, check for missing episodes, record finish dates and rate titles and individual episodes in the dashboard.",
+    "owner": "v-Syno",
+    "category": "General",
+    "versions": [
+      {
+        "version": "0.1.0.0",
+        "changelog": "Initial release for Jellyfin 12.4. Live sync is off by default. Select a user, link accounts and verify season mappings before enabling it.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/v-Syno/Anime-Syncarr/releases/download/v0.1.0.0/AnimeSyncarr_0.1.0.0.zip",
+        "checksum": "2e4c78a7890e49d098cb84c8dfd72aaa",
+        "timestamp": "2026-12-13T09:33:30Z"
+      }
+    ]
+  }
+]

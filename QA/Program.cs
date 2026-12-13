@@ -1,0 +1,114 @@
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using AnimeSyncarr;
+
+var passed = 0;
+void Test(bool ok, string description)
+{
+    if (!ok) throw new InvalidOperationException(description);
+    Console.WriteLine("PASS " + description);
+    passed++;
+}
+async Task Reject(Func<Task> f, string description)
+{
+    try { await f(); }
+    catch (ServiceError ex) { Test(!ex.Message.Contains("secret"), description); return; }
+    throw new Exception(description);
+}
+var day = new DateOnly(2026, 12, 13);
+Title NewTitle() => new(Guid.NewGuid(), Guid.NewGuid(), "Sample", 13, 3, 50, 60);
+var t = NewTitle();
+Test(!Title.Reached(84, 100, 85) && Title.Reached(85, 100, 85), "threshold boundary");
+Test(!Title.Reached(100, 0, 85) && !Title.Reached(-1, 100, 85), "bad runtime and position");
+Test(Title.Reached(long.MaxValue, long.MaxValue, 100), "large tick values");
+Test(!t.Observe(11, 12, true, day), "ignore outside split");
+Test(t.Observe(15, 15, true, day) && t.Progress == 0 && t.Finished == null, "finale alone");
+Test(!t.Observe(15, 15, true, day), "deduplicate");
+Test(t.Observe(13, 13, true, day) && t.Progress == 1 && t.Finished == null, "gap");
+Test(!t.Rate(0, 9) && !t.Rate(4, 10) && !t.Rate(1, 11), "invalid and early title ratings");
+Test(t.Rate(1, 8) && t.Score == 0 && t.Ratings[1] == 8, "local episode rating");
+Test(t.Observe(14, 14, true, day) && t.Finished == day && t.Progress == 3, "gap filled last");
+Test(!t.Observe(13, 15, true, day.AddDays(1)) && t.Finished == day, "stable completion date");
+Test(t.Observe(14, 14, false, day) && t.Finished == null && t.Progress == 1, "untick removes completion locally");
+Test(t.Observe(12, 16, true, day) && t.Seen.Count == 3 && t.Rate(0, 9), "multi-episode range and title rating");
+Test(t.Overlaps(t with { First = 15, Mal = 0, Ani = 0 }) && !t.Overlaps(t with { First = 16, Mal = 0, Ani = 61 }), "range conflict detection");
+Test(t.Overlaps(NewTitle()), "reject duplicate target");
+
+var directory = Directory.CreateTempSubdirectory("AnimeSyncarrTest");
+try
+{
+    var store = new Vault(directory.FullName);
+    store.Edit(x => x with { Titles = [t], Ani = new("demo", "secret_token") });
+    Test(!Encoding.UTF8.GetString(File.ReadAllBytes(Path.Join(directory.FullName, "profile.bin"))).Contains("secret_token"), "protected credentials");
+    var copy = new Vault(directory.FullName).Current;
+    Test(copy.Ani?.Token == "secret_token" && copy.Titles[0].Finished == day && copy.Titles[0].AniSync.Pending(copy.Titles[0]), "restart keeps queue and date");
+    Test(!store.Edit(x => { x.Titles.Clear(); return null; }) && store.Current.Titles.Count == 1, "aborted edit isolation");
+    File.WriteAllText(Path.Join(directory.FullName, "profile.bin"), "damaged");
+    var broken = new Vault(directory.FullName);
+    Test(broken.Unavailable && !broken.Current.Live, "damaged storage safely disables tracking");
+}
+finally { directory.Delete(true); }
+
+var handler = new Fixture();
+using var providers = new Providers(handler);
+Task Send(bool mal, int score = 9) => providers.Send(mal, "secret", t, score, default);
+handler.Add("""{"num_episodes":3,"my_list_status":{"status":"watching","num_episodes_watched":1}}""");
+handler.Add("""{"status":"completed","num_episodes_watched":3,"score":9,"finish_date":"2026-12-13"}""");
+await Send(true);
+var put = handler.Requests.Last();
+Test(put.Method == HttpMethod.Put && put.Path == "/v2/anime/50/my_list_status" &&
+    put.Body.Contains("num_watched_episodes=3") && put.Body.Contains("finish_date=2026-12-13") &&
+    put.Body.Contains("status=completed") && put.Body.Contains("score=9"), "MAL completion and rating fields");
+handler.Add("""{"data":{"Media":{"episodes":3,"mediaListEntry":null}}}""");
+handler.Add("""{"data":{"SaveMediaListEntry":{"id":88,"progress":3,"status":"COMPLETED","completedAt":{"year":2026}}}}""");
+await Send(false);
+var vars = JsonNode.Parse(handler.Requests.Last().Body)!["variables"]!;
+Test(vars["mediaId"]!.GetValue<int>() == 60 && vars["scoreRaw"]!.GetValue<int>() == 90 && vars["completedAt"]!["day"]!.GetValue<int>() == 13, "AniList progress, date and raw score");
+handler.Add("""{"data":{"Media":{"episodes":3,"mediaListEntry":{"id":8,"progress":3,"status":"COMPLETED","completedAt":{"year":2022}}}}}""");
+handler.Add("""{"data":{"SaveMediaListEntry":{"id":8}}}""");
+await Send(false);
+vars = JsonNode.Parse(handler.Requests.Last().Body)!["variables"]!;
+Test(vars.AsObject().Count == 2 && vars["id"]!.GetValue<int>() == 8 && vars["scoreRaw"] != null, "score change keeps remote date");
+handler.Add("""{"num_episodes":4}""");
+await Reject(() => Send(true), "wrong total blocks update");
+handler.Add("""{"data":{"Media":{"episodes":null,"mediaListEntry":null}}}""");
+await Reject(() => Send(false), "unconfirmed total blocks completion");
+handler.Add("""{"errors":[{"message":"secret"}]}""");
+await Reject(() => Send(false), "GraphQL errors fail closed without leaking response");
+handler.Add("secret", HttpStatusCode.TooManyRequests);
+await Reject(() => Send(true), "HTTP rate limit and error redaction");
+t = NewTitle();
+t.Observe(13, 13, true, day);
+handler.Add("""{"num_episodes":3,"my_list_status":{"status":"watching","num_episodes_watched":2}}""");
+var before = handler.Requests.Count;
+await Send(true, 0);
+Test(handler.Requests.Count == before + 1, "preserve higher remote progress");
+handler.Add("""{"num_episodes":3}""");
+handler.Add("""{"status":"watching","num_episodes_watched":1}""");
+await Send(true, 0);
+Test(handler.Requests.Last().Body == "status=watching&num_watched_episodes=1", "progress leaves score alone");
+handler.Add("""{"access_token":"new","refresh_token":"next","expires_in":3600}""");
+var account = await providers.Refresh(new("demo", "old", "client", "refresh"), default);
+Test(account.Token == "new" && account.Refresh == "next" && handler.Requests.Last().Body.Contains("grant_type=refresh_token"), "MAL refresh rotation");
+handler.Add("""{"title":"Test anime","num_episodes":12}""");
+var label = await providers.Inspect(true, "secret", t, default);
+Test(label.Contains("Test anime") && label.Contains("mismatch") && handler.Requests.Last().Method == HttpMethod.Get, "read-only title check");
+Console.WriteLine($"{passed} checks passed");
+
+sealed class Fixture : HttpMessageHandler
+{
+    private readonly Queue<HttpResponseMessage> _replies = new();
+    public List<(HttpMethod Method, string Path, string Body)> Requests { get; } = [];
+    public void Add(string json, HttpStatusCode code = HttpStatusCode.OK) =>
+        _replies.Enqueue(new(code) { Content = new StringContent(json) });
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        var uri = request.RequestUri!;
+        if (uri.Scheme != "https" || uri.Host is not ("myanimelist.net" or "api.myanimelist.net" or "graphql.anilist.co")
+            || uri.Query.Contains("secret")) throw new Exception("Unexpected destination");
+        if (uri.Host != "myanimelist.net" && request.Headers.Authorization?.Parameter != "secret") throw new Exception("Missing bearer token");
+        Requests.Add((request.Method, uri.AbsolutePath, request.Content == null ? "" : await request.Content.ReadAsStringAsync(ct)));
+        return _replies.Dequeue();
+    }
+}

@@ -1,0 +1,146 @@
+# Anime Syncarr
+
+A Jellyfin 12.4 server plugin that sends anime progress, completion dates and title scores to **MyAnimeList**, **AniList**, or both. It tracks one Jellyfin user and uses an administrator dashboard for setup and ratings.
+
+If your player offers the next episode during the credits, Jellyfin may leave the current episode unfinished. Anime Syncarr listens while you watch. With the default threshold, reaching **20:24 of a 24-minute episode** counts even if you skip the outro and Jellyfin never sets the watched tick.
+
+[Latest release](https://github.com/v-Syno/Anime-Syncarr/releases/latest) · [Repository manifest](https://raw.githubusercontent.com/v-Syno/Anime-Syncarr/main/manifest.json) · [Report an issue](https://github.com/v-Syno/Anime-Syncarr/issues)
+
+## Install from the Jellyfin catalog
+
+1. Sign in to Jellyfin Web as an administrator. Open **Dashboard → Plugins → Repositories** and add a repository.
+2. Name it **Anime Syncarr** and paste this URL into the repository URL field.
+
+   ```text
+   https://raw.githubusercontent.com/v-Syno/Anime-Syncarr/main/manifest.json
+   ```
+
+3. Save, open the **Catalog**, select **Anime Syncarr** under **General** and install it.
+4. Restart Jellyfin. Open **Dashboard → Plugins → My Plugins → Anime Syncarr** and choose its settings page.
+
+The first release targets **Jellyfin Server 12.4** and .NET 10. Older Jellyfin releases are unsupported. You only need the .NET SDK if building from source.
+
+<details>
+<summary>Manual installation</summary>
+
+Download the plugin ZIP and SHA256SUMS from the [release page](https://github.com/v-Syno/Anime-Syncarr/releases). Verify the ZIP using `Get-FileHash` on Windows or `sha256sum` on Linux. Stop Jellyfin and extract the DLL directly into a new directory named `Anime Syncarr_0.1.0.0` under Jellyfin's plugins folder. Restart Jellyfin. Avoid keeping a second copy of the DLL in a different plugin folder.
+
+</details>
+
+## First sync
+
+**Live sync starts off.** You can test local tracking before giving the plugin access to a list.
+
+1. Select your Jellyfin user. Start with **85%** and choose **Save tracking**. Lower the threshold if the next-episode prompt appears earlier.
+2. Connect one or both services using the instructions below. Linking or disconnecting either account pauses live writes to both services.
+3. Search for a Jellyfin series under **Add a title** and select a season. Enter the first local episode, the full episode count and at least one service ID. Use the numeric ID from each service's anime page. MAL and AniList IDs can differ.
+4. Choose **Include existing Jellyfin watched ticks** to seed the mapping from your library. Otherwise tracking starts with new events. Click **Add mapping**.
+5. Use **Verify IDs** to read the linked titles, episode counts and existing progress. This makes a read-only request even while live sync is off. Check the title and account names carefully. A matching count alone cannot identify an anime.
+6. Play a mapped episode past the threshold or mark one watched. Press **Refresh** in **Progress & ratings** to check the result.
+7. Enable **Live sync** and save. This sends queued updates, including imported history and any eligible title scores. Confirm the first result on the service before adding more titles.
+
+### AniList
+
+1. Create a client in [AniList developer settings](https://anilist.co/settings/developer). Use the following redirect URL for the [PIN flow](https://docs.anilist.co/guide/auth/).
+
+   ```text
+   https://anilist.co/api/v2/oauth/pin
+   ```
+
+2. In the plugin, expand **AniList**, enter the client ID and select **Authorize AniList**.
+3. Approve access on AniList. Paste the displayed access token into the plugin's password field and select **Connect**. Confirm your username.
+4. Reconnect when AniList's token expires. The PIN flow has no refresh token.
+
+### MyAnimeList
+
+1. Create a public client of type **Other** in [MAL API settings](https://myanimelist.net/apiconfig). Register this exact redirect URI.
+
+   ```text
+   http://127.0.0.1:48539/callback
+   ```
+
+2. Expand **MyAnimeList**, enter the client ID and select **Authorize MAL**. Keep the plugin tab open.
+3. Approve access. The browser returns to a loopback address and may display a connection error. The plugin does not start a local listener. **Copy the complete address** from the address bar, including the code and state, into the plugin's callback field.
+4. Click **Connect** within ten minutes and confirm the username. The plugin uses a one-time PKCE verifier and refreshes the MAL access token before a queued write when needed. An expired or revoked refresh token requires reconnecting.
+
+Use HTTPS for Jellyfin when sending credentials across a network. The loopback address above belongs to the MAL authorization flow only. Never paste a password, token, callback URL or client secret into an issue.
+
+## Mapping seasons and split releases
+
+Each mapping associates a range within **one Jellyfin season** with one anime entry per selected service. Enter the **full** count for that entry, even if some episodes have yet to arrive in your library.
+
+| Jellyfin numbering | First local episode | Count | Service entry |
+| --- | ---: | ---: | --- |
+| Season 1, episodes 1–12 | 1 | 12 | First part, episodes 1–12 |
+| Season 1, episodes 13–24 | 13 | 12 | Second part, episodes 1–12 |
+| Season 2, episodes 1–10 | 1 | 10 | Sequel, episodes 1–10 |
+
+For the second mapping, local episode 15 sends progress 3. Each range needs its own service ID. Overlapping ranges and repeated service IDs are rejected. A file tagged by Jellyfin as multiple episodes counts for its entire range once it reaches the threshold. Specials outside the mapped range are ignored.
+
+This release handles numbered TV episodes. It does not automatically match titles, merge several Jellyfin seasons into one service entry, or track standalone movies. If the services group a title differently, use the service whose grouping matches the mapping.
+
+## What happens during playback
+
+| Event | Behavior |
+| --- | --- |
+| Player reports progress or stops | Counts the episode once the reported position reaches your threshold. Seeking forward can count. Jellyfin's own watched event also counts. |
+| You tick an episode watched | Records it immediately, even without playing it. |
+| You untick an episode | Removes the local observation. Existing remote progress and completed status are preserved. |
+| You watch episodes out of order | Sends the highest observed non-final episode. The plugin keeps an independent set of watched episode numbers. |
+| You watch the finale with gaps | Holds the final number to avoid an accidental completion. The dashboard lists missing episodes. |
+| The last gap closes | Records the Jellyfin server's local date and queues completion. The date survives a delayed retry. A full history import uses the import date. |
+| The provider reports a different count | Blocks updates for that service. If the total is unknown, final completion waits for confirmation. |
+| A service is unavailable | Saves pending work across restarts and retries with increasing delays. Use **Retry** after fixing an error. |
+
+The worker checks for pending changes every three seconds. Network requests, retries and other queued titles can add delay. It reads each remote entry before updating and preserves higher progress and existing finish dates. This is a one-way sync from Jellyfin. It leaves Jellyfin's watched flags and resume points alone. There is no rewatch counter or reverse import from external lists.
+
+Set the server or container timezone to your local timezone if the date near midnight matters. The plugin uses the server clock.
+
+## Ratings
+
+Open **Progress & ratings** and press **Refresh** after playback. Select an episode, choose **1–10** and click **Rate**. Episode scores stay in the plugin. Both list integrations use a title-level score.
+
+After every episode in a mapping is watched, select **Whole title** to submit or change the season or series score. An 8 sends 8 to MAL and a raw 80/100 to AniList. Episode ratings never replace the title score. Ratings are entered on the administrator dashboard. This release does not add a post-playback popup to TV apps.
+
+## Privacy and recovery
+
+- Only the selected user's mapped episodes are tracked. To switch users, disconnect accounts and remove existing mappings first. Removing a mapping clears its local history and scores. It leaves external entries alone.
+- The server stores a protected profile and its key ring under `AnimeSyncarr` in Jellyfin's data directory. Protect and back up that whole directory together. Anyone with access to both the key ring and profile may be able to recover the tokens. A damaged profile disables tracking to prevent accidental replacement.
+- Credentials are excluded from the dashboard status response. The plugin sends service requests to fixed HTTPS endpoints with redirects disabled. It does not send media files to either service.
+- Disconnecting clears the local service credentials and pauses sync. Revoke access in the provider's account settings to invalidate an issued token. Before uninstalling permanently, disconnect both accounts and retain or remove the plugin data directory according to your backup needs.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Missing from the catalog | Check the server version, the raw manifest URL and outbound access to GitHub release assets. |
+| Library search is empty | Save the correct user, check library access and confirm Jellyfin recognizes the files as numbered episodes in a series. |
+| Skipped credits still leave a gap | Check the last position reported by the client. Lower the threshold or manually tick the episode. A client that reports neither progress nor a watched event cannot trigger sync. |
+| Stuck on Queued | Check the live sync switch after linking accounts. Refresh to see the latest service response. |
+| Wrong season or count | Pause sync. Verify both IDs and the full count. Record any local scores before removing and recreating the mapping. |
+| MAL did not confirm the finish date | Inspect the remote entry. The plugin checks for a returned date and retries when MAL does not acknowledge it. |
+| Service rejects the request | Reconnect the affected account, verify IDs, re-enable live sync and retry. |
+
+## Build and test
+
+From a checkout with the .NET 10 SDK installed, run the following commands.
+
+```sh
+dotnet build QA -c Release
+dotnet run --project QA -c Release --no-build
+dotnet package list --project AnimeSyncarr --vulnerable --include-transitive
+```
+
+The plugin assembly is `AnimeSyncarr/bin/Release/net10.0/AnimeSyncarr.dll`. Package this DLL at the ZIP root. Jellyfin supplies its own server dependencies. The root [manifest.json](manifest.json) uses Jellyfin's MD5 field for the exact ZIP bytes. Release assets include a separate SHA-256 checksum.
+
+The QA console runs offline against in-memory HTTP fixtures. It checks thresholds, gaps, split numbering, ratings, persistence, credential protection, provider request fields and error handling. The external account flows and live list writes still need validation against real accounts.
+
+For a Windows integration test, use PowerShell 7 with the unpacked Jellyfin 12.4 server, web client and FFmpeg in the specified directory.
+
+```powershell
+./QA/Smoke.ps1 -Server 'C:\tools\jellyfin'
+```
+
+The test starts a temporary loopback-only server, creates disposable users and three synthetic episodes, checks permissions, imports history, marks an episode watched and simulates playback at 86%. It then checks completion and both rating types. It stops the process and prints the temporary data path for inspection. The optional `-Catalog` switch installs the published release and compares its DLL to the local release build before restarting the test server. Use it with the exact packaged build.
+
+For API details see the [AniList mutation reference](https://docs.anilist.co/reference/mutation) and [MyAnimeList API v2](https://myanimelist.net/apiconfig/references/api/v2).
