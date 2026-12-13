@@ -94,6 +94,16 @@ Test(account.Token == "new" && account.Refresh == "next" && handler.Requests.Las
 handler.Add("""{"title":"Test anime","num_episodes":12}""");
 var label = await providers.Inspect(true, "secret", t, default);
 Test(label.Contains("Test anime") && label.Contains("mismatch") && handler.Requests.Last().Method == HttpMethod.Get, "read-only title check");
+handler.Add("""{"data":{"Viewer":{"name":"alice"}}}""");
+var ani = await providers.AniLogin("secret", default);
+Test(ani.Name == "alice" && ani.Token == "secret", "AniList token verification");
+handler.Add("""{"access_token":"secret","refresh_token":"refresh","expires_in":3600}""");
+handler.Add("""{"name":"bob"}""");
+var login = await providers.MalLogin(new string('a', 32), "test+code", new string('b', 64), default);
+var body = handler.Requests[^2].Body;
+Test(login.Name == "bob" && body.Contains("code=test%2Bcode") &&
+    body.Contains("redirect_uri=" + Uri.EscapeDataString(Providers.Redirect)) &&
+    body.Contains("code_verifier=" + new string('b', 64)), "MAL authorization code exchange and callback");
 Console.WriteLine($"{passed} checks passed");
 
 sealed class Fixture : HttpMessageHandler

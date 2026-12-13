@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][string]$Server, [switch]$Catalog)
 $ErrorActionPreference = 'Stop'
 $work = Join-Path ([IO.Path]::GetTempPath()) ("AnimeSyncarr-QA-" + [guid]::NewGuid().ToString("N"))
-$plugin = Join-Path $work 'plugins/AnimeSyncarr_0.1.0.0'
+$plugin = Join-Path $work 'plugins/AnimeSyncarr_0.1.1.0'
 New-Item -ItemType Directory -Path "$work/config" | Out-Null
 if (!$Catalog) {
     New-Item -ItemType Directory -Path $plugin | Out-Null

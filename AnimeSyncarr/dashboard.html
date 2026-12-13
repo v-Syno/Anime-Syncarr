@@ -40,15 +40,25 @@
 <h2>Accounts</h2>
 <p>Connecting or disconnecting pauses live sync. Check the account names before enabling it again.</p>
 <details><summary id="as-ani-label">AniList</summary>
-<p>Register an <a href="https://anilist.co/settings/developer" target="_blank" rel="noopener noreferrer">AniList client</a> with redirect URL <code>https://anilist.co/api/v2/oauth/pin</code>.</p>
-<form class="as-row" id="as-ani-start"><label>Client ID<input id="as-aid" pattern="[0-9]+" required></label><button>Authorize AniList</button></form>
-<form class="as-row" id="as-ani-link" autocomplete="off"><label>Access token from AniList<input id="as-token" type="password" required autocomplete="off"></label><button>Connect</button>
+<p>1. Sign in on AniList. In <a href="https://anilist.co/settings/developer" target="_blank" rel="noopener noreferrer">Developer settings</a>, create or edit your application. Save this exact redirect URL without a trailing slash or period.</p>
+<div class="as-row"><label>AniList redirect URL<input id="as-pin" readonly value="https://anilist.co/api/v2/oauth/pin"></label><button type="button" class="secondary" id="as-copy-pin">Copy</button></div>
+<p>2. Use the numeric ID from that application. A profile ID or anime ID can lead to a 404.</p>
+<form class="as-row" id="as-ani-start"><label>AniList application ID<input id="as-aid" inputmode="numeric" required></label><button>Authorize AniList</button></form>
+<p>3. Approve access, then paste the token below. If the PIN page fails after approval, you can paste its entire address if it contains <code>#access_token=</code>. Keep this private.</p>
+<details><summary>Still getting a 404 after approval?</summary>
+<p>Change your application's redirect URL to the alternative below. Save it and authorize again. The browser may show a connection error. Paste the full address from that tab below, including the fragment after #.</p>
+<div class="as-row"><label>Alternative AniList redirect URL<input id="as-ani-local" readonly value="http://127.0.0.1:48539/anilist"></label><button type="button" class="secondary" id="as-copy-ani-local">Copy</button></div>
+</details>
+<form class="as-row" id="as-ani-link" autocomplete="off"><label>AniList token or returned address<input id="as-token" type="password" required autocomplete="off"></label><button>Connect</button>
 <button type="button" class="secondary" id="as-ani-off">Disconnect</button></form>
 </details>
 <details><summary id="as-mal-label">MyAnimeList</summary>
-<p>Register a public client of type Other in <a href="https://myanimelist.net/apiconfig" target="_blank" rel="noopener noreferrer">MAL API settings</a>. Set the redirect URI to <code>http://127.0.0.1:48539/callback</code>. After authorizing, the browser may show a connection error. Copy the full callback URL from its address bar.</p>
-<form class="as-row" id="as-mal-start"><label>Client ID<input id="as-mid" pattern="[A-Za-z0-9_-]+" required></label><button>Authorize MAL</button></form>
-<form class="as-row" id="as-mal-link" autocomplete="off"><label>Callback URL<input id="as-url" type="password" required autocomplete="off"></label><button>Connect</button>
+<p>1. Sign in on MyAnimeList. In <a href="https://myanimelist.net/apiconfig" target="_blank" rel="noopener noreferrer">MAL API settings</a>, register an app of type <strong>Other</strong>. Save this exact redirect URI.</p>
+<div class="as-row"><label>MAL redirect URI for app registration<input id="as-redirect" readonly value="http://127.0.0.1:48539/callback"></label><button type="button" class="secondary" id="as-copy-redirect">Copy</button></div>
+<p>2. Paste the 32-character Client ID from your MAL app. If the browser repeatedly asks for a username and password, cancel it and check that MAL has enabled the app and the ID matches.</p>
+<form class="as-row" id="as-mal-start"><label>MAL application client ID<input id="as-mid" required autocomplete="off"></label><button>Authorize MAL</button></form>
+<p>3. Keep this tab open. Approve access in the new tab. A connection error at 127.0.0.1 is expected. Copy the entire address from that tab, including <code>?code=…&amp;state=…</code>, and paste it below within ten minutes. Keep it private.</p>
+<form class="as-row" id="as-mal-link" autocomplete="off"><label>Full returned MAL address with code and state<input id="as-url" type="password" required autocomplete="off"></label><button>Connect</button>
 <button type="button" class="secondary" id="as-mal-off">Disconnect</button></form>
 </details>
 </section>
@@ -155,22 +165,43 @@ bind('map',async()=>{
     el('map').hidden=true;
 });
 function openAuth(url,args){window.open(url+'?'+new URLSearchParams(args),'_blank','noopener,noreferrer')}
-bind('ani-start',()=>openAuth('https://anilist.co/api/v2/oauth/authorize',{client_id:el('aid').value,response_type:'token'}));
+for(const id of ['pin','redirect','ani-local'])bind('copy-'+id,async()=>{
+    const field=el(id);field.select();
+    try{await navigator.clipboard.writeText(field.value);say('Copied. Paste this in the application settings.')}
+    catch{say('Address selected. Use your browser’s Copy command.')}
+},'click');
+bind('ani-start',()=>{
+    const client=el('aid').value.trim();
+    check(/^[1-9][0-9]*$/.test(client),'Enter the numeric application ID from AniList developer settings.');
+    openAuth('https://anilist.co/api/v2/oauth/authorize',{client_id:client,response_type:'token'});
+    say('Approve access on AniList, then paste the token in step 3.');
+});
 bind('ani-link',async()=>{
-    const Token=el('token').value.trim();el('token').value='';
+    const raw=el('token').value.trim();el('token').value='';
+    let Token=raw;
+    if(raw.includes('://')||raw.includes('#')){
+        const address=raw.split('#')[0];
+        check(address===el('pin').value || address===el('ani-local').value,'Use the returned AniList PIN or loopback address from step 3.');
+        Token=new URLSearchParams(raw.slice(address.length+1)).get('access_token');
+    }
+    check(Token && !/\s/.test(Token),'Missing AniList access token. Approve the app and copy the token or complete returned address.');
     await save('/Connect/ani',{Token},'AniList linked. Review the account and enable live sync when ready.');
 });
 const random=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
 let pending;
-const redirect='http://127.0.0.1:48539/callback';
+const redirect=el('redirect').value;
 bind('mal-start',()=>{
-    pending={client:el('mid').value,state:random(),verifier:random(),expires:Date.now()+600000};
+    const client=el('mid').value.trim();
+    check(/^[A-Za-z0-9_-]{32}$/.test(client),'Use the 32-character Client ID from MAL API settings. Leave your username, password and client secret out of this field.');
+    pending={client,state:random(),verifier:random(),expires:Date.now()+600000};
+    say('After approval, copy the complete address from the 127.0.0.1 tab and paste it in step 3.');
     openAuth('https://myanimelist.net/v1/oauth2/authorize',{client_id:pending.client,response_type:'code',redirect_uri:redirect,code_challenge_method:'plain',code_challenge:pending.verifier,state:pending.state});
 });
 bind('mal-link',async()=>{
     const raw=el('url').value.trim();el('url').value='';
-    check(raw.startsWith(redirect+'?'),'Paste the complete callback URL.');
+    check(raw.startsWith(redirect+'?'),'Paste the full address after approval. It must include ?code=… and &state=…');
     const params=new URL(raw).searchParams;
+    check(!params.has('error'),'MAL did not authorize this app. Check the application settings and start again.');
     check(pending&&pending.expires>Date.now()&&params.get('state')===pending.state&&params.get('code'),'Authorization expired or mismatched. Start again.');
     const creds={Client:pending.client,Verifier:pending.verifier,Code:params.get('code')};pending=null;
     await save('/Connect/mal',creds,'MAL linked. Review the account and enable live sync when ready.');

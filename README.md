@@ -23,7 +23,7 @@ The first release targets **Jellyfin Server 12.4** and .NET 10. Older Jellyfin r
 <details>
 <summary>Manual installation</summary>
 
-Download the plugin ZIP and SHA256SUMS from the [release page](https://github.com/v-Syno/Anime-Syncarr/releases). Verify the ZIP using `Get-FileHash` on Windows or `sha256sum` on Linux. Stop Jellyfin and extract the DLL directly into a new directory named `Anime Syncarr_0.1.0.0` under Jellyfin's plugins folder. Restart Jellyfin. Avoid keeping a second copy of the DLL in a different plugin folder.
+Download the plugin ZIP and SHA256SUMS from the [release page](https://github.com/v-Syno/Anime-Syncarr/releases). Verify the ZIP using `Get-FileHash` on Windows or `sha256sum` on Linux. Stop Jellyfin and extract the DLL directly into a new directory named `Anime Syncarr_0.1.1.0` under Jellyfin's plugins folder. Restart Jellyfin. Avoid keeping a second copy of the DLL in a different plugin folder.
 
 </details>
 
@@ -47,9 +47,19 @@ Download the plugin ZIP and SHA256SUMS from the [release page](https://github.co
    https://anilist.co/api/v2/oauth/pin
    ```
 
-2. In the plugin, expand **AniList**, enter the client ID and select **Authorize AniList**.
+2. Sign in to AniList in the same browser. In the plugin, expand **AniList**, enter the numeric **application** ID from developer settings and select **Authorize AniList**. A user ID or anime ID can produce a 404.
 3. Approve access on AniList. Paste the displayed access token into the plugin's password field and select **Connect**. Confirm your username.
 4. Reconnect when AniList's token expires. The PIN flow has no refresh token.
+
+**If AniList returns 404** check that the application exists and its redirect URL exactly matches the value above with no trailing punctuation. If the failure happens after you approve access and the address contains `#access_token=`, paste the full PIN page address in the plugin's token field. Version 0.1.1.0 can extract the token locally.
+
+If the PIN page still fails after approval, try saving this alternative redirect in AniList developer settings, then authorize again.
+
+```text
+http://127.0.0.1:48539/anilist
+```
+
+A connection error at that address is expected. Copy the whole returned address including the fragment after `#` and paste it in the **AniList** field. Only the token is sent to Jellyfin. Do not share that address.
 
 ### MyAnimeList
 
@@ -59,8 +69,10 @@ Download the plugin ZIP and SHA256SUMS from the [release page](https://github.co
    http://127.0.0.1:48539/callback
    ```
 
-2. Expand **MyAnimeList**, enter the client ID and select **Authorize MAL**. Keep the plugin tab open.
+2. Sign in at [MyAnimeList](https://myanimelist.net/) in the same browser. Expand **MyAnimeList**, enter the **32-character Client ID** from that MAL app and select **Authorize MAL**. Keep the plugin tab open. If a browser username/password dialog keeps appearing, cancel it. Check the client ID, the app status and the redirect URI in MAL API settings. The plugin requires a public client. Never use your account ID, AniList client ID or a client secret here.
 3. Approve access. The browser returns to a loopback address and may display a connection error. The plugin does not start a local listener. **Copy the complete address** from the address bar, including the code and state, into the plugin's callback field.
+   The returned address looks like `http://127.0.0.1:48539/callback?code=…&state=…`. Only the registration field uses the bare URI. See the [MAL authorization reference](https://myanimelist.net/apiconfig/references/authorization).
+
 4. Click **Connect** within ten minutes and confirm the username. The plugin uses a one-time PKCE verifier and refreshes the MAL access token before a queued write when needed. An expired or revoked refresh token requires reconnecting.
 
 Use HTTPS for Jellyfin when sending credentials across a network. The loopback address above belongs to the MAL authorization flow only. Never paste a password, token, callback URL or client secret into an issue.
@@ -132,6 +144,8 @@ dotnet package list --project AnimeSyncarr --vulnerable --include-transitive
 ```
 
 The plugin assembly is `AnimeSyncarr/bin/Release/net10.0/AnimeSyncarr.dll`. Package this DLL at the ZIP root. Jellyfin supplies its own server dependencies. The root [manifest.json](manifest.json) uses Jellyfin's MD5 field for the exact ZIP bytes. Release assets include a separate SHA-256 checksum.
+
+Run `node QA/authorization.mjs` with Node.js 22+ to test dashboard authorization and callback handling offline.
 
 The QA console runs offline against in-memory HTTP fixtures. It checks thresholds, gaps, split numbering, ratings, persistence, credential protection, provider request fields and error handling. The external account flows and live list writes still need validation against real accounts.
 

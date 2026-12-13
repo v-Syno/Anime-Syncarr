@@ -157,7 +157,7 @@ public sealed class AnimeSyncarrController(Vault vault, SyncLock gate, Providers
         Account a;
         try
         {
-            if (mal && input.Client is { Length: > 0 and <= 128 } && input.Code is { Length: > 0 } &&
+            if (mal && input.Client is { Length: 32 } && input.Client.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') && input.Code is { Length: > 0 } &&
                 input.Verifier is { Length: >= 43 and <= 128 })
                 a = await services.MalLogin(input.Client, input.Code, input.Verifier, ct);
             else if (!mal && input.Token is { Length: > 0 } && !input.Token.Any(char.IsWhiteSpace))

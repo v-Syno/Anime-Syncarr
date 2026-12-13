@@ -1,0 +1,78 @@
+// Runs the dashboard handlers against a small offline form and API fixture.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+const html = readFileSync(new URL('../AnimeSyncarr/dashboard.html', import.meta.url), 'utf8');
+const fields = new Map();
+const field = id => fields.get('#as-' + id);
+const notices = {};
+for (const [tag, id] of html.matchAll(/<[^>]+id="(as-[^"]+)"[^>]*>/g)) {
+    fields.set('#' + id, {
+        value: tag.match(/value="([^"]*)"/)?.[1] ?? '',
+        addEventListener(name, handler) { this[name] = handler; },
+        replaceChildren() {}, append() {}
+    });
+}
+const page = {
+    querySelector: key => key === 'output' ? notices : fields.get(key),
+    addEventListener() {}
+};
+const opened = [], sent = [];
+const api = {
+    getUrl: path => path,
+    ajax: async options => {
+        if (options.type === 'POST') sent.push([options.url, JSON.parse(options.data)]);
+        return {Users: [], Titles: [], Threshold: 85};
+    }
+};
+runInNewContext(html.split('<script type="text/javascript">')[1].split('</script>')[0], {
+    window: {open: url => opened.push(new URL(url))},
+    document: {querySelector: () => page, createElement: () => ({})},
+    Option: class {}, ApiClient: api, URL, URLSearchParams, crypto
+});
+async function submit(id) {
+    field(id).submit({preventDefault() {}});
+    await new Promise(resolve => setImmediate(resolve));
+}
+field('aid').value = ' 12345 ';
+await submit('ani-start');
+assert.equal(opened.pop().href,'https://anilist.co/api/v2/oauth/authorize?client_id=12345&response_type=token');
+for (const address of ['https://anilist.co/api/v2/oauth/pin', 'http://127.0.0.1:48539/anilist']) {
+    field('token').value = address + '#access_token=fake%2Btest&token_type=Bearer';
+    await submit('ani-link');
+    assert.deepEqual(sent.pop(), ['AnimeSyncarr/Connect/ani', {Token:'fake+test'}]);
+    assert.equal(field('token').value,'');
+}
+field('token').value='https://example.org/#access_token=fake';
+await submit('ani-link');
+assert.equal(sent.length,0);
+field('mid').value='12345';
+await submit('mal-start');
+assert.equal(opened.length,0);
+assert.match(notices.textContent,/32-character/);
+const client = 'a'.repeat(32);
+field('mid').value = ' ' + client + ' ';
+await submit('mal-start');
+const mal = opened.pop();
+assert.equal(mal.origin + mal.pathname,'https://myanimelist.net/v1/oauth2/authorize');
+const args = mal.searchParams;
+const redirect = args.get('redirect_uri');
+assert.equal(redirect,'http://127.0.0.1:48539/callback');
+assert.equal(args.get('client_id'),client);
+assert.equal(args.get('code_challenge_method'),'plain');
+assert.match(args.get('code_challenge'),/^[a-f0-9]{64}$/);
+assert.match(args.get('state'),/^[a-f0-9]{64}$/);
+for (const raw of [redirect, redirect+'?code=fake&state=wrong']) {
+    field('url').value = raw;
+    await submit('mal-link');
+    assert.equal(sent.length,0);
+}
+const valid=redirect+'?code=fake%2Bcode&state='+args.get('state');
+field('url').value=valid;
+await submit('mal-link');
+assert.deepEqual(sent.pop(),['AnimeSyncarr/Connect/mal',{Client:client,Code:'fake+code',Verifier:args.get('code_challenge')}]);
+assert.equal(field('url').value,'');
+field('url').value=valid;
+await submit('mal-link');
+assert.equal(sent.length,0);
+console.log('PASS dashboard authorization URLs, token extraction, client ID validation, PKCE, state and replay checks');
