@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "0.2.1.0",
+        "changelog": "Resolve conflicting film and season IDs using verified TVDB ranges and AniList titles. Improve split season matching, review details and scan counts. Restart Jellyfin and run Scan & map.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/v-Syno/Anime-Syncarr/releases/download/v0.2.1.0/AnimeSyncarr_0.2.1.0.zip",
+        "checksum": "10d1da32c1522d1b68ecc7df1b05e6f3",
+        "timestamp": "2026-12-13T10:56:19Z"
+      },
+      {
         "version": "0.2.0.0",
         "changelog": "Opt-in library scanning, automatic discovery of new shows, MAL and AniList ID matching, TVDB season cross-references, optional watched history and manual review.",
         "targetAbi": "12.4.0.0",

@@ -23,7 +23,7 @@ The first release targets **Jellyfin Server 12.4** and .NET 10. Older Jellyfin r
 <details>
 <summary>Manual installation</summary>
 
-Download the plugin ZIP and SHA256SUMS from the [release page](https://github.com/v-Syno/Anime-Syncarr/releases). Verify the ZIP using `Get-FileHash` on Windows or `sha256sum` on Linux. Stop Jellyfin and extract the DLL directly into a new directory named `Anime Syncarr_0.2.0.0` under Jellyfin's plugins folder. Restart Jellyfin. Avoid keeping a second copy of the DLL in a different plugin folder.
+Download the plugin ZIP and SHA256SUMS from the [release page](https://github.com/v-Syno/Anime-Syncarr/releases). Verify the ZIP using `Get-FileHash` on Windows or `sha256sum` on Linux. Stop Jellyfin and extract the DLL directly into a new directory named `Anime Syncarr_0.2.1.0` under Jellyfin's plugins folder. Restart Jellyfin. Avoid keeping a second copy of the DLL in a different plugin folder.
 
 </details>
 
@@ -49,11 +49,18 @@ A one-time setup covers both existing shows and future additions. The plugin rea
 
 **How matching works**
 
-- Season IDs have priority. Series-level AniList and MyAnimeList IDs apply to season 1 only. A TVDB series ID is paired with its season number using [animap](https://github.com/cplieger/animap). The scanner accepts consecutive one-to-one episode ranges and can map clearly separated parts of a single season.
+- The scanner uses season IDs and checks for a TVDB season match. Series-level AniList and MyAnimeList IDs apply to season 1 only. A TVDB series ID is paired with its season number using [animap](https://github.com/cplieger/animap). The scanner accepts consecutive one-to-one episode ranges and can map clearly separated parts of a single season.
 - The scanner checks numeric IDs against [AniList's public media catalog](https://docs.anilist.co/reference/object/page) in batches for the matching AniList and MAL IDs and the full episode count. An incomplete local season can qualify. A 12-episode title stays at 12 even if only episode 1 is on disk.
-- Missing IDs, conflicting services, uncertain episode order, duplicate IDs or unconfirmed totals require review. The scanner skips specials, empty seasons and already mapped seasons. No title-name guessing. For manual setup, use **Add a title manually** with the first local episode, full count and numeric service IDs.
+- A Jellyfin season ID can refer to a film or the previous season. To override it, the scanner requires a TVDB season match and a matching AniList English or romaji title, checked locally. It ignores case, spaces and punctuation and recognizes a Roman numeral before a subtitle as the matching season number. It never searches by title alone or automatically maps a movie.
+- When TVDB has an explicit start followed by estimated episodes, a single entry can qualify with a matching ID or season title and a confirmed AniList total covering the range. Estimated split boundaries, gaps, duplicates and unresolved conflicts stay in **Review**.
+- Scan results list existing mappings, exclusions and seasons without local numbered episodes separately. A season can add several mappings. **Review** shows the local episode range and a reason when available. Choose a candidate to prefill its first episode, total and service IDs, then verify them before saving. Split seasons can have several candidates.
+- To retry after updating from 0.2.0.0, restart Jellyfin, refresh Jellyfin Web and run **Scan & map** on the same library. If you already saved an incorrect mapping, pause Live sync and record local ratings before removing it. Use **Add a title manually** to replace it because removed seasons are excluded from discovery.
 - Existing mappings and ratings stay intact. Removing a mapping excludes that season from future automatic discovery. You can still add it manually. The profile limit is 1,000 mappings.
 - History import applies only to new mappings. For a previously mapped season, use **Rescan watched**. A full import can queue completion with the server's current date. With Live sync enabled, imported watches can update your lists immediately.
+
+### Example for Made in Abyss
+
+For *The Golden City of the Scorching Sun*, TVDB series 326109 season 2 maps to [MAL 41084](https://myanimelist.net/anime/41084) and [AniList 114745](https://anilist.co/anime/114745/). Use first episode **1** and full count **12** with standard numbering. [MAL 36862](https://myanimelist.net/anime/36862) is the film *Dawn of the Deep Soul*.
 
 **Metadata and privacy**
 
@@ -187,6 +194,6 @@ For a Windows integration test, use PowerShell 7 with the unpacked Jellyfin 12.4
 ./QA/Smoke.ps1 -Server 'C:\tools\jellyfin'
 ```
 
-The test starts a temporary loopback-only server, creates disposable users and three synthetic episodes, checks permissions, imports history, marks an episode watched and simulates playback at 86%. It checks unmapped tick detection, rescan recovery, completion and both rating types. The offline worker test sends a manual watched event through the background service and verifies both outgoing requests with simulated API responses. It stops the process and prints the temporary data path for inspection. The optional `-Discovery` switch also adds a synthetic show with a public TVDB ID, waits for automatic discovery, and checks both service IDs, full episode count, watch import and protection against duplicates. It requires access to GitHub and AniList. The optional `-Catalog` switch installs the published release and compares its DLL to the local release build before restarting the test server. Use it with the exact packaged build.
+The test starts a temporary loopback-only server, creates disposable users and three synthetic episodes, checks permissions, imports history, marks an episode watched and simulates playback at 86%. It checks unmapped tick detection, rescan recovery, completion and both rating types. The offline worker test sends a manual watched event through the background service and verifies both outgoing requests with simulated API responses. It stops the process and prints the temporary data path for inspection. The optional `-Discovery` switch also adds a synthetic show with a public TVDB ID, waits for automatic discovery, and checks both service IDs, full episode count, watch import and protection against duplicates. It also checks recovery from a conflicting MAL film ID on a synthetic second season of Made in Abyss. It requires access to GitHub and AniList. The optional `-Catalog` switch installs the published release and compares its DLL to the local release build before restarting the test server. Use it with the exact packaged build.
 
 For API details see the [AniList mutation reference](https://docs.anilist.co/reference/mutation) and [MyAnimeList API v2](https://myanimelist.net/apiconfig/references/api/v2).

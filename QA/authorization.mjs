@@ -10,7 +10,7 @@ for (const [tag, id] of html.matchAll(/<[^>]+id="(as-[^"]+)"[^>]*>/g)) {
     fields.set('#' + id, {
         value: tag.match(/value="([^"]*)"/)?.[1] ?? '',
         addEventListener(name, handler) { this[name] = handler; },
-        replaceChildren() {}, append() {}
+        replaceChildren() {}, append() {}, reset() {}, focus() {}
     });
 }
 const page = {
@@ -19,20 +19,24 @@ const page = {
 };
 const opened = [], sent = [];
 const userId = '01'.repeat(16);
-let profile = '', failure;
+let profile = '', failure, report, reviewButton;
 const api = {
     getUrl: path => path,
     ajax: async options => {
         if (options.type === 'POST') sent.push([options.url, JSON.parse(options.data)]);
         if (failure) throw failure;
         if (options.url.endsWith('/Settings')) profile = JSON.parse(options.data).User;
-        if(options.url.endsWith('/Discovery')) return {Libraries:[{Id:'lib',Name:'Anime'}]};
+        if(options.url.endsWith('/Discovery')) return {Report:report,Libraries:[{Id:'lib',Name:'Anime'}]};
         return {User:profile,Users: [{Id:userId,Name:'Admin'}], Titles: [], Threshold: 85};
     }
 };
 runInNewContext(html.split('<script type="text/javascript">')[1].split('</script>')[0], {
     window: {open: url => opened.push(new URL(url))},
-    document: {querySelector: () => page, createElement: () => ({})},
+    document: {querySelector: () => page, createElement: tag => {
+        const element = {append() {}};
+        if (tag === 'button') reviewButton = element;
+        return element;
+    }},
     Option: class {}, ApiClient: api, URL, URLSearchParams, crypto, clearTimeout, setTimeout
 });
 async function submit(id) {
@@ -53,7 +57,14 @@ assert.match(notices.textContent,/Tracking saved/);
 assert.equal(field('library').value,'lib');
 field('auto').checked=true;
 field('history').checked=false;
+report = {Busy:false,Review:[{Season:'sample',Name:'Sample',Reason:'Check part',Ani:159322,Mal:53998,First:14,Count:13}]};
 await submit('discover');
+assert.equal(reviewButton.textContent,'Review');
+await reviewButton.onclick();
+assert.deepEqual(['first','count','mal','ani'].map(id=>field(id).value),[14,13,53998,159322]);
+assert.equal(field('map').hidden,false);
+report=undefined;
+console.log('PASS split-season review fields');
 assert.deepEqual(sent.pop(),['AnimeSyncarr/Discovery',{User:userId,Library:'lib',Automatic:true,Import:false}]);
 field('aid').value = ' 12345 ';
 await submit('ani-start');

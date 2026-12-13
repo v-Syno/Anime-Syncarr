@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][string]$Server, [switch]$Catalog, [switch]$Discovery)
 $ErrorActionPreference = 'Stop'
 $work = Join-Path ([IO.Path]::GetTempPath()) ("AnimeSyncarr-QA-" + [guid]::NewGuid().ToString("N"))
-$plugin = Join-Path $work 'plugins/AnimeSyncarr_0.2.0.0'
+$plugin = Join-Path $work 'plugins/AnimeSyncarr_0.2.1.0'
 New-Item -ItemType Directory -Path "$work/config" | Out-Null
 if (!$Catalog) {
     New-Item -ItemType Directory -Path $plugin | Out-Null
@@ -181,6 +181,28 @@ try {
         $null=Invoke-TestRequest 'AnimeSyncarr/Discovery' $scan
         $report=Wait-Scan
         if ((Invoke-TestRequest AnimeSyncarr).Titles.Count -ne 1) {throw 'Deleted mapping restored'}
+        $abyss=Join-Path $work 'shows/Abyss Test/Season 02'
+        New-Item -ItemType Directory -Path $abyss | Out-Null
+        Copy-Item "$seasonDir/Syncarr Test S01E01.mkv" "$abyss/Abyss Test S02E01.mkv"
+        $null=Invoke-TestRequest Library/Refresh @{}
+        for ($n=0;$n -lt 30;$n++) {
+            Start-Sleep -Seconds 1
+            $episode=(Invoke-TestRequest 'Items?Recursive=true&IncludeItemTypes=Episode').Items | Where-Object SeriesName -eq 'Abyss Test'
+            if ($episode) {break}
+        }
+        if (!$episode) {throw 'Abyss fixture missing'}
+        $details=Invoke-TestRequest "Items/$($episode.SeriesId)?userId=$($login.User.Id)"
+        $details | Add-Member -Force -NotePropertyName ProviderIds -NotePropertyValue @{Tvdb='326109'}
+        $null=Invoke-TestRequest "Items/$($episode.SeriesId)" $details
+        $details=Invoke-TestRequest "Items/$($episode.SeasonId)?userId=$($login.User.Id)"
+        $details.Name='Made in Abyss: The Golden City of the Scorching Sun'
+        $details | Add-Member -Force -NotePropertyName ProviderIds -NotePropertyValue @{MyAnimeList='36862'}
+        $null=Invoke-TestRequest "Items/$($episode.SeasonId)" $details
+        $null=Invoke-TestRequest 'AnimeSyncarr/Discovery' $scan
+        $report=Wait-Scan
+        $recovered=(Invoke-TestRequest AnimeSyncarr).Titles | Where-Object Ani -eq 114745
+        if ($recovered.Mal -ne 41084 -or $recovered.Count -ne 12) {throw "Movie conflict not resolved. $($report | ConvertTo-Json -Depth 5)"}
+        Write-Output 'PASS Made in Abyss season 2 with a conflicting MAL film ID'
         Write-Output 'PASS selected library, TVDB cross-reference, both provider IDs, watched import and rescan protection'
     }
     $null=Invoke-TestRequest Users/New @{Name='Viewer';Password=$pw}

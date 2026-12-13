@@ -181,7 +181,7 @@ var options = Matcher.Suggest(discovery, idx);
 var refs = new List<AnimeRef> { new(501, 601, 12), new(502, 602, 10) };
 var matched = Matcher.Confirm(discovery, options, refs, true);
 Test(matched.Count == 2 && matched[1].First == 13 && matched[1].Mal == 602, "TVDB split season with consecutive ranges");
-Test(Matcher.Suggest(discovery with { Ani = 999 }, idx).Count == 0, "conflicting provider IDs need review");
+Test(Matcher.Confirm(discovery with { Ani = 999 }, options, refs, true).Count == 0, "conflicting provider IDs need review");
 Test(Matcher.Suggest(discovery with { Number = 2, Ani = 0, Mal = 0 }, idx).Count == 0, "default TVDB guesses ignored");
 Test(Matcher.Suggest(discovery with { Number = 0 }, idx).Count == 0, "specials excluded");
 Test(Matcher.Confirm(discovery, options, [new(501,601,11),refs[1]], true).Count == 0, "reject count discrepancies");
@@ -190,13 +190,43 @@ var direct = Matcher.Suggest(discovery with { Tvdb = 0, Ani = 0 }, idx);
 Test(Matcher.Confirm(discovery, direct, refs, true).Single().Count == 12, "MAL only fills both IDs and full count on incomplete library");
 Test(Matcher.Confirm(discovery with { Max = 13 }, direct, refs, true).Count == 0, "extra local episodes need review");
 Test(Matcher.Confirm(discovery, direct, [refs[0],new(504,601,12)], true).Count == 0, "ambiguous MAL cross-reference blocked");
+var abyss = new SeasonInfo(Guid.NewGuid(), "Abyss", 2, 326109, 0, 36862, 1, 12,
+    "Made in Abyss: The Golden City of the Scorching Sun");
+var tvAbyss = new Candidate(1, new(114745, 41084, 12));
+var abyssEntry = tvAbyss.Anime with { English = abyss.Label, Format = "TV" };
+var movie = new AnimeRef(100643, 36862, 1, "Made in Abyss: Dawn of the Deep Soul", Format: "MOVIE");
+Test(Matcher.Confirm(abyss, [tvAbyss], [abyssEntry, movie], true).Single().Mal == 41084, "exact TV title recovers stale film ID");
+Test(Matcher.Confirm(abyss with { Label = "Made in Abyss" }, [tvAbyss], [abyssEntry], true).Count == 0, "partial title cannot override IDs");
+Test(Matcher.Confirm(abyss with { Label = "Season 2" }, [tvAbyss], [abyssEntry], true).Count == 0, "generic label cannot override IDs");
+Test(Matcher.Confirm(abyss with { Max = 1 }, Matcher.Suggest(abyss, new()), [movie], true, out var filmReason).Count == 0 &&
+    filmReason.Contains("film"), "direct film ID blocked even with one local episode");
+Test(Matcher.Confirm(abyss, [tvAbyss], [abyssEntry with { Count = 0 }], true, out var missingReason).Count == 0 &&
+    missingReason.Contains("total"), "unknown totals explained");
+Test(Matcher.Confirm(abyss with { Min = 2 }, [tvAbyss], [abyssEntry], true, out var offsetReason).Count == 0 &&
+    offsetReason.Contains("E2"), "offset diagnostic");
+var mushoku = new SeasonInfo(Guid.NewGuid(), "Mushoku", 3, 371310, 0, 0, 1, 14, "Mushoku Tensei III: Jobless Reincarnation");
+var incomplete = new Candidate(1, new(178789, 59193, 12), true);
+var third = new AnimeRef(178789, 59193, 14, "Mushoku Tensei: Jobless Reincarnation Season 3", Format: "TV");
+Test(Matcher.Confirm(mushoku, [incomplete], [third], true).Single().Count == 14, "catalog count and verified third season label");
+Test(Matcher.Confirm(mushoku with { Label = "Mushoku Tensei II: Jobless Reincarnation" }, [incomplete], [third], true).Count == 0,
+    "wrong Roman numeral blocked");
+Test(Matcher.Confirm(mushoku, [incomplete, options[1]], [third,refs[1]], true).Count == 0, "estimated split boundary rejected");
+Test(Matcher.Confirm(mushoku with { Max = 15 }, [incomplete], [third], true).Count == 0, "extra episode still blocked");
 if (args.Contains("--check-catalog"))
 {
     var published = TvIndex.Parse(File.ReadAllBytes("animap.json"));
     Test(published.Find(389597,1).Single().Anime == new AnimeRef(151807,52299,12), "published TVDB index");
     using var liveCatalog = new DiscoveryCatalog();
-    var lookup = await liveCatalog.Resolve([new(0,52299),new(16498,0)], default);
-    Test(lookup.Contains(new(151807,52299,12)) && lookup.Contains(new(16498,16498,25)), "anonymous AniList batch queries by both ID types");
+    var bleach = new SeasonInfo(Guid.NewGuid(), "Bleach", 17, 74796, 0, 269, 1, 50, "Bleach: Thousand-Year Blood War");
+    var requests = new[] { abyss, mushoku, bleach }.SelectMany(s => Matcher.Suggest(s, published)).Select(c => c.Anime);
+    var lookup = await liveCatalog.Resolve(requests.Append(new(0,52299)).Append(new(16498,0)), default);
+    Test(lookup.Any(r => r is { Ani:151807, Mal:52299, Count:12 }) && lookup.Any(r => r is { Ani:16498, Mal:16498, Count:25 }),
+        "anonymous AniList batch queries by both ID types");
+    List<Title> FromCatalog(SeasonInfo s) => Matcher.Confirm(s, Matcher.Suggest(s, published), lookup, true);
+    Test(FromCatalog(abyss).Single() is { Mal:41084, Ani:114745, Count:12 }, "live Made in Abyss season 2");
+    Test(FromCatalog(mushoku).Single() is { Mal:59193, Ani:178789, Count:14 }, "live Mushoku Tensei III");
+    Test(FromCatalog(bleach).Select(t => (t.First,t.Count,t.Mal)).SequenceEqual([(1,13,41467),(14,13,53998),(27,14,56784),(41,10,60636)]),
+        "live Bleach TYBW four parts despite original series ID");
 }
 Console.WriteLine($"{passed} checks passed");
 

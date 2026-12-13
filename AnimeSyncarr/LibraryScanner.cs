@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace AnimeSyncarr;
 
 public record ScanOptions(Guid User, Guid Library, bool Automatic, bool Import);
-public record ScanReview(Guid Season, string Name, string Reason, int Ani, int Mal);
+public record ScanReview(Guid Season, string Name, string Reason, int Ani, int Mal, int First = 1, int Count = 0);
 public record ScanReport(Guid User, Guid Library, string Message, bool Busy, List<ScanReview> Review);
 
 public sealed class LibraryScanner(Vault vault, ILibraryManager library, IUserManager users, IUserDataManager history,
@@ -107,13 +107,17 @@ public sealed class LibraryScanner(Vault vault, ILibraryManager library, IUserMa
         });
         var shows = items.OfType<Series>().DistinctBy(s => s.Id).ToDictionary(s => s.Id);
         var seasons = items.OfType<Season>().Where(s => s.IndexNumber > 0).DistinctBy(s => s.Id).ToDictionary(s => s.Id);
-        var skip = profile.Titles.Select(t => t.Season).Concat(profile.Excluded).ToHashSet();
+        var mapped = profile.Titles.Select(t => t.Season).ToHashSet();
+        int existing = 0, excluded = 0, empty = 0;
         List<SeasonInfo> pending = [];
         List<ScanReview> review = [];
         foreach (var season in seasons.Values)
         {
             ct.ThrowIfCancellationRequested();
-            if (skip.Contains(season.Id)) continue;
+            if (mapped.Contains(season.Id)) { existing++; continue; }
+            if (profile.Excluded.Contains(season.Id)) { excluded++; continue; }
+            var eps = Episodes(season, user);
+            if (eps.Count == 0) { empty++; continue; }
             if (!shows.TryGetValue(season.SeriesId, out var show) && !shows.TryGetValue(season.ParentId, out show))
             {
                 review.Add(new(season.Id, season.SeriesName + " · " + season.Name, "Series outside scan scope", 0, 0));
@@ -133,10 +137,8 @@ public sealed class LibraryScanner(Vault vault, ILibraryManager library, IUserMa
                 review.Add(new(season.Id, name, "No usable provider IDs", 0, 0));
                 continue;
             }
-            var eps = Episodes(season, user);
-            if (eps.Count == 0) continue;
             pending.Add(new(season.Id, name, number, tv, ani, mal,
-                eps.Min(e => e.IndexNumber!.Value), eps.Max(e => e.IndexNumberEnd ?? e.IndexNumber!.Value)));
+                eps.Min(e => e.IndexNumber!.Value), eps.Max(e => e.IndexNumberEnd ?? e.IndexNumber!.Value), season.Name));
         }
 
         var index = new TvIndex();
@@ -156,11 +158,21 @@ public sealed class LibraryScanner(Vault vault, ILibraryManager library, IUserMa
         var proposed = new List<(SeasonInfo Info, List<Title> Titles)>();
         foreach (var (info, choices) in groups)
         {
-            var matches = Matcher.Confirm(info, choices, rows, profile.Mal != null);
+            var matches = Matcher.Confirm(info, choices, rows, profile.Mal != null, out var reason);
             if (matches.Count == 0)
             {
-                review.Add(new(info.Season, info.Name, choices.Count == 0 ? "No unique season match" :
-                    "Check provider IDs, numbering or episode total", info.Ani, info.Mal));
+                var candidates = choices.SelectMany(c => Matcher.Lookup(c.Anime, rows)
+                    .Where(r => r.Format != "MOVIE").Select(r => (c.First, Row: r))).ToList();
+                string details = $"{reason} · S{info.Number} E{info.Min}–{info.Max}";
+                if (candidates.Count == 0)
+                    review.Add(new(info.Season, info.Name, details, 0, 0));
+                foreach (var (first, row) in candidates)
+                {
+                    string label = row.English ?? row.Romaji ?? $"AniList {row.Ani}";
+                    string total = row.Count > 0 ? $"{row.Count} episodes" : "total unknown";
+                    review.Add(new(info.Season, info.Name, $"{details} · Check {label} (E{first}, {total})",
+                        row.Ani, row.Mal, first, row.Count));
+                }
                 continue;
             }
             proposed.Add((info, matches));
@@ -174,7 +186,7 @@ public sealed class LibraryScanner(Vault vault, ILibraryManager library, IUserMa
             ct.ThrowIfCancellationRequested();
             if (titles.Any(t => repeatedAni.Contains(t.Ani) || repeatedMal.Contains(t.Mal) || profile.Titles.Any(t.Overlaps)))
             {
-                review.Add(new(info.Season, info.Name, "Duplicate service ID", info.Ani, info.Mal));
+                review.Add(new(info.Season, info.Name, "Duplicate service ID", 0, 0));
                 continue;
             }
             if (opt.Import)
@@ -211,6 +223,10 @@ public sealed class LibraryScanner(Vault vault, ILibraryManager library, IUserMa
             return added > 0 ? current : null;
         });
         string note = offline ? " TVDB catalog unavailable. Only direct IDs were checked." : "";
-        return new(opt.User, opt.Library, $"Checked {seasons.Count} regular seasons · {added} mappings added · {review.Count} need review.{note}", false, review);
+        int unresolved = review.Select(r => r.Season).Distinct().Count();
+        string summary = $"Checked {seasons.Count} regular season{(seasons.Count == 1 ? "" : "s")} · " +
+            $"{added} mapping{(added == 1 ? "" : "s")} added · {unresolved} for review · " +
+            $"{existing} already mapped · {excluded} excluded · {empty} without local numbered episodes.{note}";
+        return new(opt.User, opt.Library, summary, false, review);
     }
 }

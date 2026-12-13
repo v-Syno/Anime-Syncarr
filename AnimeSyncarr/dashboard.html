@@ -264,7 +264,7 @@ async function discovery(reset=false){
     review.replaceChildren();
     if(report?.review?.length){
         const box=node('details');
-        box.append(node('summary','Review '+report.review.length+' seasons'));
+        box.append(node('summary','Review '+report.review.length+' entries'));
         for(const entry of report.review){
             const row=node('div',null,'as-row');
             row.append(node('small',entry.name+' · '+entry.reason),button('Review',()=>{
@@ -272,6 +272,8 @@ async function discovery(reset=false){
                 el('map').reset();
                 el('season').replaceChildren(new Option(entry.name,entry.season));
                 el('ani').value=entry.ani||'';el('mal').value=entry.mal||'';
+                el('first').value=entry.first||1;
+                el('count').value=entry.count||'';
                 el('map').hidden=false;
                 el('count').focus();
                 say('Verify both IDs and the full count before adding this mapping.');

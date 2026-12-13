@@ -3,9 +3,9 @@ using System.Text.Json;
 
 namespace AnimeSyncarr;
 
-public record AnimeRef(int Ani, int Mal, int Count = 0);
-public record Candidate(int First, AnimeRef Anime);
-public record SeasonInfo(Guid Season, string Name, int Number, int Tvdb, int Ani, int Mal, int Min, int Max);
+public record AnimeRef(int Ani, int Mal, int Count = 0, string? English = null, string? Romaji = null, string? Format = null);
+public record Candidate(int First, AnimeRef Anime, bool Provisional = false);
+public record SeasonInfo(Guid Season, string Name, int Number, int Tvdb, int Ani, int Mal, int Min, int Max, string Label = "");
 
 public sealed class TvIndex
 {
@@ -39,7 +39,7 @@ public sealed class TvIndex
             int start = Number(part, "start", 1), end = Number(part, "end", Number(last, "regular"));
             if (start <= 0 || end < start || end > 5000) continue;
             int cursor = start, season = 0, first = 0;
-            bool valid = true;
+            bool valid = true, provisional = false;
             foreach (var run in runs.EnumerateArray())
             {
                 if (run.GetProperty("kind").GetString() != "regular") continue;
@@ -50,9 +50,14 @@ public sealed class TvIndex
                 { valid = false; break; }
                 var target = targets[0];
                 int s = Number(target, "season"), e = Number(target, "episode");
-                if (s <= 0 || e is <= 0 or > 100000 || Number(target, "tvdb_id", tvdb) != tvdb ||
-                    target.TryGetProperty("default", out var assumed) && assumed.ValueKind == JsonValueKind.True)
+                if (s <= 0 || e is <= 0 or > 100000 || Number(target, "tvdb_id", tvdb) != tvdb)
                 { valid = false; break; }
+                // A guessed tail can identify a candidate, never its episode total.
+                if (target.TryGetProperty("default", out var assumed) && assumed.ValueKind == JsonValueKind.True)
+                {
+                    if (cursor == start) { valid = false; break; }
+                    provisional = true;
+                }
                 if (cursor == start) { season = s; first = e + start - from; }
                 if (s != season || e + cursor - from != first + cursor - start) { valid = false; break; }
                 cursor = Math.Min(end, to) + 1;
@@ -62,7 +67,7 @@ public sealed class TvIndex
             if (entry.TryGetProperty("ids", out var ids) && ids.TryGetProperty("mal", out var mals) && mals.GetArrayLength() == 1)
                 mal = mals[0].GetInt32();
             if (!index._rows.TryGetValue((tvdb, season), out var list)) index._rows[(tvdb, season)] = list = [];
-            list.Add(new Candidate(first, new AnimeRef(ani, mal, end - start + 1)));
+            list.Add(new Candidate(first, new AnimeRef(ani, mal, end - start + 1), provisional));
         }
         return index;
     }
@@ -124,7 +129,7 @@ public sealed class DiscoveryCatalog : IDisposable
                 if (!first) await Task.Delay(2500, ct);
                 first = false;
                 string filter = byMal ? "idMal_in" : "id_in";
-                string query = "query($ids:[Int]){Page(perPage:50){media(type:ANIME," + filter + ":$ids){id idMal episodes}}}";
+                string query = "query($ids:[Int]){Page(perPage:50){media(type:ANIME," + filter + ":$ids){id idMal episodes format title{english romaji}}}}";
                 using var reply = await _http.PostAsJsonAsync("https://graphql.anilist.co", new { query, variables = new { ids = batch } }, ct);
                 if ((int)reply.StatusCode == 429) throw new ServiceError("AniList rate limited the scan. Wait a few minutes and try again.");
                 reply.EnsureSuccessStatusCode();
@@ -134,9 +139,11 @@ public sealed class DiscoveryCatalog : IDisposable
                 {
                     var mal = row.GetProperty("idMal");
                     var count = row.GetProperty("episodes");
-                    if (count.ValueKind != JsonValueKind.Number) continue;
-                    var item = new AnimeRef(row.GetProperty("id").GetInt32(), mal.ValueKind == JsonValueKind.Number ? mal.GetInt32() : 0, count.GetInt32());
-                    if (item.Ani > 0 && item.Mal >= 0 && item.Count is > 0 and <= 5000 && batch.Contains(byMal ? item.Mal : item.Ani))
+                    var title = row.GetProperty("title");
+                    var item = new AnimeRef(row.GetProperty("id").GetInt32(), mal.ValueKind == JsonValueKind.Number ? mal.GetInt32() : 0,
+                        count.ValueKind == JsonValueKind.Number ? count.GetInt32() : 0,
+                        title.GetProperty("english").GetString(), title.GetProperty("romaji").GetString(), row.GetProperty("format").GetString());
+                    if (item.Ani > 0 && item.Mal >= 0 && item.Count is >= 0 and <= 5000 && batch.Contains(byMal ? item.Mal : item.Ani))
                         catalog.Add(item);
                 }
             }
@@ -151,41 +158,82 @@ public static class Matcher
     {
         if (season.Number <= 0 || season.Min <= 0 || season.Max < season.Min) return [];
         var tv = index.Find(season.Tvdb, season.Number).OrderBy(x => x.First).ToList();
-        var direct = new AnimeRef(season.Ani, season.Mal);
-        if (tv.Count == 0)
-            return direct is { Ani: > 0 } or { Mal: > 0 } ? [new(1, direct)] : [];
-        // Season metadata and TVDB ordering must agree on the first part.
-        if (direct.Ani > 0 && direct.Ani != tv[0].Anime.Ani ||
-            direct.Mal > 0 && tv[0].Anime.Mal > 0 && direct.Mal != tv[0].Anime.Mal) return [];
-        if (direct.Mal > 0) tv[0] = new(tv[0].First, tv[0].Anime with { Mal = direct.Mal });
-        int next = 1;
-        foreach (var part in tv)
-        {
-            if (part.First != next) return [];
-            next += part.Anime.Count;
-        }
-        return tv;
+        if (tv.Count > 0) return tv;
+        return season.Ani > 0 || season.Mal > 0 ? [new(1, new(season.Ani, season.Mal))] : [];
     }
 
-    public static List<Title> Confirm(SeasonInfo s, List<Candidate> suggestions, List<AnimeRef> catalog, bool needMal)
+    private static string Key(string name) => new string(name.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+
+    // Only compare the local season label with titles of an already identified
+    // TVDB entry. A generic season number or partial series name is insufficient.
+    private static bool SameSeason(SeasonInfo s, AnimeRef row)
+    {
+        if (row.Format is not ("TV" or "TV_SHORT" or "ONA")) return false;
+        string label = Key(s.Label);
+        if (label.Length < 5 || label == "SEASON" + s.Number) return false;
+        foreach (var name in new[] { row.English, row.Romaji })
+        {
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            string key = Key(name);
+            if (key == label) return true;
+            // Some providers put a Roman numeral before the subtitle instead
+            // of appending "Season N" to the English title.
+            string suffix = "SEASON" + s.Number;
+            string[] roman = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+            int colon = s.Label.IndexOf(':');
+            if (s.Number is >= 2 and <= 10 && colon > 0 && key.EndsWith(suffix, StringComparison.Ordinal) &&
+                s.Label[..colon].EndsWith(" " + roman[s.Number], StringComparison.OrdinalIgnoreCase) &&
+                Key(s.Label.Remove(colon - roman[s.Number].Length, roman[s.Number].Length)) == key[..^suffix.Length])
+                return true;
+        }
+        return false;
+    }
+
+    public static List<AnimeRef> Lookup(AnimeRef expected, List<AnimeRef> catalog) =>
+        catalog.Where(x => expected.Ani > 0 ? x.Ani == expected.Ani : x.Mal == expected.Mal).ToList();
+
+    public static List<Title> Confirm(SeasonInfo s, List<Candidate> suggestions, List<AnimeRef> catalog, bool needMal) =>
+        Confirm(s, suggestions, catalog, needMal, out _);
+
+    public static List<Title> Confirm(SeasonInfo s, List<Candidate> suggestions, List<AnimeRef> catalog, bool needMal, out string reason)
     {
         List<Title> matches = [];
-        if (suggestions.Count == 0 || s.Min != 1) return matches;
+        reason = "No season ID or usable TVDB episode range";
+        if (suggestions.Count == 0) return [];
+        if (s.Min != 1) { reason = $"Local numbering starts at E{s.Min}. Verify the offset"; return []; }
         int last = 0;
         foreach (var candidate in suggestions)
         {
             var expected = candidate.Anime;
-            var found = catalog.Where(x => expected.Ani > 0 ? x.Ani == expected.Ani : x.Mal == expected.Mal).ToList();
-            if (found.Count != 1) return [];
+            var found = Lookup(expected, catalog);
+            if (found.Count != 1) { reason = "No unique AniList entry for this ID"; return []; }
             var row = found[0];
-            if ((needMal && row.Mal <= 0) || (expected.Mal > 0 && row.Mal != expected.Mal) ||
-                (expected.Count > 0 && row.Count != expected.Count) || row.Count is < 1 or > 5000 ||
-                candidate.First != last + 1) return [];
+            if (row.Format == "MOVIE") { reason = "Provider ID points to a film"; return []; }
+            if (needMal && row.Mal <= 0) { reason = "Missing MyAnimeList ID"; return []; }
+            if (expected.Mal > 0 && row.Mal != expected.Mal) { reason = "AniList and MAL IDs disagree"; return []; }
+            if (row.Count is < 1 or > 5000) { reason = "AniList has no usable episode total"; return []; }
+            if (candidate.First != last + 1) { reason = "TVDB ranges overlap or have a gap"; return []; }
+
+            bool conflict = last == 0 && ((s.Ani > 0 && s.Ani != row.Ani) || (s.Mal > 0 && s.Mal != row.Mal));
+            if (conflict && !(expected.Count > 0 && SameSeason(s, row)))
+            { reason = "Jellyfin IDs disagree with the TVDB season"; return []; }
+            if (candidate.Provisional)
+            {
+                // Accept a partially indexed single season only with independent
+                // corroboration. Never infer where the next part starts.
+                if (suggestions.Count != 1 || row.Count < expected.Count ||
+                    (!SameSeason(s, row) && (conflict || s.Ani == 0 && s.Mal == 0)))
+                { reason = "TVDB has estimated episode placements"; return []; }
+            }
+            else if (expected.Count > 0 && row.Count != expected.Count)
+            { reason = $"TVDB lists {expected.Count} episodes for this part and AniList lists {row.Count}"; return []; }
             last += row.Count;
             var title = new Title(Guid.NewGuid(), s.Season, s.Name, candidate.First, row.Count, row.Mal, row.Ani);
-            if (matches.Any(title.Overlaps)) return [];
+            if (matches.Any(title.Overlaps)) { reason = "Repeated service ID or overlapping ranges"; return []; }
             matches.Add(title);
         }
-        return s.Max <= last ? matches : [];
+        if (s.Max > last) { reason = $"Local episodes reach E{s.Max}, catalog ends at E{last}"; return []; }
+        reason = "";
+        return matches;
     }
 }
